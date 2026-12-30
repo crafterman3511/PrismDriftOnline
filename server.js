@@ -6,6 +6,8 @@ const http = require('http'), fs = require('fs'), path = require('path'), zlib =
 const PORT = process.env.PORT || 3000;
 const VERSION = 5;               // must match the game page
 const RACERS = 12, MAPS = 10;      // roster size and number of playable maps
+const FILL = 8;                    // computer racers fill a race up to this many karts; more real players than that can still all race
+const HOME = { 2: 10, 3: 11, 4: 7, 5: 8, 6: 9, 7: 9, 8: 9, 9: 9 }; // each map's own racer, always the first computer racer picked
 const MAX_ROOMS = 400, MAX_CONNECTIONS = 1500, MAX_PER_ADDRESS = 40;
 const TICK_MS = 66;              // how often kart positions are passed on (about 15 a second)
 const SILENT_MS = 12000;         // drop a player we have not heard from
@@ -147,7 +149,13 @@ function handle(c, m) {
       const ps = [...r.players.values()], used = new Set(ps.map(p => p.racer)), order = ps.map(p => p.racer);
       for (let i = order.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [order[i], order[k]] = [order[k], order[i]]; }
       // computer racers fill the front of the grid, friends start side by side behind them
-      if (r.set.bots) for (let i = RACERS - 1; i >= 0; i--) if (!used.has(i)) order.unshift(i);
+      if (r.set.bots && order.length < FILL) {
+        const home = HOME[r.set.map], pool = []; for (let i = 0; i < RACERS; i++) if (!used.has(i) && i !== home) pool.push(i);
+        for (let i = pool.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [pool[i], pool[k]] = [pool[k], pool[i]]; }
+        if (home !== undefined && !used.has(home)) pool.unshift(home);
+        const bots = pool.slice(0, FILL - order.length); if (bots.length > 1) bots.push(...bots.splice(0, crypto.randomInt(bots.length)));
+        order.unshift(...bots);
+      }
       r.pids = {}; for (const i of order) r.pids[i] = null; for (const p of ps) r.pids[p.racer] = p.pid;
       r.phase = 'race'; r.karts.clear(); r.fins.clear(); r.shots = []; tell(r); return all(r, { t: 'start', go: Date.now() + COUNTDOWN_MS, order });
     }

@@ -1,0 +1,8 @@
+{
+  "name": "prism-drift-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Prism Drift, an original kart racer, with online rooms",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

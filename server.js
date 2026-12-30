@@ -1,0 +1,188 @@
+// Prism Drift online: serves the game and passes messages between players in a room.
+// No packages needed. Run with: node server.js   (Node 18 or newer)
+'use strict';
+const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const VERSION = 2;               // must match the game page
+const RACERS = 9, MAPS = 4;      // roster size and number of playable maps
+const MAX_ROOMS = 400, MAX_CONNECTIONS = 1500, MAX_PER_ADDRESS = 40;
+const TICK_MS = 66;              // how often kart positions are passed on (about 15 a second)
+const SILENT_MS = 12000;         // drop a player we have not heard from
+const COUNTDOWN_MS = 5200;       // time from pressing Start to "Go!"
+const ITEMS = ['Rocket', 'Bomb', 'Snake', 'Candy bar', 'Ion Rush', 'Bubble Guard', 'Star Scoop', 'Slipstream', 'Gravity Well', 'Pulse'];
+
+// ---------- the page ----------
+const html = fs.readFileSync(path.join(__dirname, 'index.html'));
+const packed = zlib.gzipSync(html, { level: 9 });
+const etag = '"' + crypto.createHash('sha1').update(html).digest('hex') + '"';
+const server = http.createServer((req, res) => {
+  const url = req.url.split('?')[0];
+  if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || (url !== '/' && url !== '/index.html')) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+  const head = { ETag: etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'self'", Vary: 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }
+  head['Content-Type'] = 'text/html; charset=utf-8';
+  const zip = /\bgzip\b/.test(req.headers['accept-encoding'] || ''), body = zip ? packed : html;
+  if (zip) head['Content-Encoding'] = 'gzip';
+  head['Content-Length'] = body.length; res.writeHead(200, head); res.end(req.method === 'HEAD' ? undefined : body);
+});
+
+// ---------- WebSocket: just the parts this game uses (small text messages) ----------
+const MAX_MESSAGE = 4096;
+function frame(op, data) {
+  const n = data.length, head = n < 126 ? Buffer.from([0x80 | op, n]) : n < 65536 ? Buffer.from([0x80 | op, 126, n >> 8, n & 255]) : null;
+  if (!head) throw new Error('message too large');
+  return Buffer.concat([head, data]);
+}
+class Client {
+  constructor(socket, address) {
+    this.socket = socket; this.address = address; this.buf = Buffer.alloc(0); this.open = true; this.room = null;
+    this.pid = crypto.randomBytes(6).toString('hex'); this.heard = Date.now(); this.allow = 120; this.refill = Date.now();
+    socket.on('data', d => this.read(d)); socket.on('end', () => { socket.destroy(); this.gone(); }); socket.on('close', () => this.gone()); socket.on('error', () => this.gone());
+  }
+  read(d) {
+    this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
+    while (this.open) {
+      const b = this.buf; if (b.length < 2) return;
+      const fin = b[0] & 0x80, op = b[0] & 15, masked = b[1] & 0x80; let n = b[1] & 127, at = 2;
+      if (!fin || (b[0] & 0x70) || !masked || n === 127) return this.close(1002);
+      if (n === 126) { if (b.length < 4) return; n = b.readUInt16BE(2); at = 4; }
+      if (n > MAX_MESSAGE) return this.close(1009);
+      if (b.length < at + 4 + n) return;
+      const key = b.subarray(at, at + 4), body = Buffer.from(b.subarray(at + 4, at + 4 + n));
+      for (let i = 0; i < n; i++) body[i] ^= key[i & 3];
+      this.buf = b.subarray(at + 4 + n);
+      if (op === 8) return this.close(1000);
+      if (op === 9) { this.write(frame(10, body)); continue; }
+      if (op === 10) continue;
+      if (op !== 1) return this.close(1003);
+      // at most about 60 messages a second each, with room for short bursts
+      const now = Date.now(); this.allow = Math.min(120, this.allow + (now - this.refill) * .06); this.refill = now; this.heard = now;
+      if (this.allow < 1) { this.over = (this.over || 0) + 1; if (this.over > 600) return this.close(1008); continue; }
+      this.allow--;
+      let m; try { m = JSON.parse(body.toString('utf8')); } catch { return this.close(1007); }
+      if (m && typeof m === 'object' && !Array.isArray(m)) { try { handle(this, m); } catch (e) { console.error('message failed:', e.message); } }
+    }
+  }
+  write(b) { if (this.open && !this.socket.destroyed) { if (this.socket.writableLength > 1 << 19) this.socket.destroy(); else this.socket.write(b); } }
+  text(s) { this.write(frame(1, Buffer.from(s))); }
+  send(o) { this.text(JSON.stringify(o)); }
+  get slow() { return this.socket.writableLength > 32768; }
+  close(code) { if (!this.open) return; const b = Buffer.alloc(2); b.writeUInt16BE(code); this.write(frame(8, b)); this.socket.end(); this.gone(); setTimeout(() => this.socket.destroy(), 1000).unref(); }
+  gone() { if (!this.open) return; this.open = false; clients.delete(this); leave(this); }
+}
+const clients = new Set();
+server.on('upgrade', (req, socket) => {
+  const no = (code, why) => { socket.end(`HTTP/1.1 ${code} ${why}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
+  socket.on('error', () => {});
+  const key = req.headers['sec-websocket-key'], address = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
+  if (req.url.split('?')[0] !== '/ws' || !key || String(req.headers.upgrade).toLowerCase() !== 'websocket') return no(400, 'Bad Request');
+  // only pages served from this same site may connect
+  let from = ''; try { from = new URL(req.headers.origin).host; } catch {}
+  if (from !== (req.headers['x-forwarded-host'] || req.headers.host) && from !== req.headers.host) return no(403, 'Forbidden');
+  let same = 0; for (const c of clients) if (c.address === address) same++;
+  if (clients.size >= MAX_CONNECTIONS || same >= MAX_PER_ADDRESS) return no(503, 'Busy');
+  const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.setNoDelay(true); socket.setTimeout(0); clients.add(new Client(socket, address));
+});
+
+// ---------- rooms ----------
+const rooms = new Map(), LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';  // no vowels, so codes never spell words
+const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+const cleanName = s => String(typeof s === 'string' ? s : '').normalize('NFKC').replace(/[^\p{L}\p{N} _.\-!]/gu, '').trim().slice(0, 12) || 'Racer';
+function newCode() { for (let i = 0; i < 50; i++) { let c = ''; for (let k = 0; k < 4; k++) c += LETTERS[crypto.randomInt(LETTERS.length)]; if (!rooms.has(c)) return c; } return null; }
+const freeRacer = r => { const used = new Set([...r.players.values()].map(p => p.racer)); for (let i = 0; i < RACERS; i++) if (!used.has(i)) return i; return -1; };
+function tell(r) { // everyone gets the whole room each time it changes
+  const players = [...r.players.values()].map(p => ({ pid: p.pid, name: p.name, racer: p.racer }));
+  const m = { t: 'room', code: r.code, host: r.host, players, set: r.set, phase: r.phase, pids: r.phase === 'race' ? r.pids : null };
+  for (const p of r.players.values()) p.client.send({ ...m, you: p.pid });
+}
+function all(r, m, except) { const s = JSON.stringify(m); for (const p of r.players.values()) if (p.client !== except) p.client.text(s); }
+function enter(c, r, name) {
+  const racer = freeRacer(r); if (racer < 0) return c.send({ t: 'err', m: 'That room is full.' });
+  r.players.set(c.pid, { pid: c.pid, name: cleanName(name), racer, client: c }); c.room = r; if (!r.host) r.host = c.pid; tell(r);
+}
+function leave(c) {
+  const r = c.room; if (!r) return; c.room = null; r.players.delete(c.pid);
+  if (!r.players.size) return void rooms.delete(r.code);
+  if (r.host === c.pid) r.host = r.players.keys().next().value;
+  // their kart carries on as a computer racer, driven by the host's device
+  if (r.pids) for (const i in r.pids) if (r.pids[i] === c.pid) r.pids[i] = null;
+  tell(r);
+}
+const owns = (c, r, i) => r.phase === 'race' && r.pids && i in r.pids && (r.pids[i] === c.pid || (r.pids[i] === null && r.host === c.pid));
+const num = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e6;
+
+function handle(c, m) {
+  const r = c.room, host = r && r.host === c.pid;
+  switch (m.t) {
+    case 'p': return c.send({ t: 'p', c: num(m.c) || typeof m.c === 'number' ? m.c : 0, s: Date.now() });
+    case 'create': case 'join': {
+      if (r) leave(c);
+      if (m.v !== VERSION) return c.send({ t: 'err', m: 'The game was updated. Please reload the page.' });
+      if (m.t === 'create') {
+        const code = rooms.size < MAX_ROOMS && newCode(); if (!code) return c.send({ t: 'err', m: 'The server is full right now. Try again soon.' });
+        const room = { code, players: new Map(), host: null, phase: 'lobby', set: { map: 0, cls: 0, level: 1, classic: false, bots: true }, pids: null, karts: new Map(), fins: new Set(), shots: [] };
+        rooms.set(code, room); return enter(c, room, m.name);
+      }
+      const room = rooms.get(String(m.code || '').toUpperCase()); // slow down anyone trying codes at random
+      if (!room) { c.miss = (c.miss || 0) + 1; if (c.miss > 15) return c.close(1008); return c.send({ t: 'err', m: 'No room with that code. Check it and try again.' }); }
+      return enter(c, room, m.name);
+    }
+    case 'leave': return leave(c);
+    case 'racer': {
+      if (!r || !int(m.i, 0, RACERS - 1)) return; const p = r.players.get(c.pid);
+      for (const q of r.players.values()) if (q !== p && q.racer === m.i) return tell(r);
+      p.racer = m.i; return tell(r);
+    }
+    case 'set': {
+      if (!host || r.phase !== 'lobby') return; const s = r.set;
+      if (int(m.map, 0, MAPS - 1)) s.map = m.map; if (int(m.cls, 0, 2)) s.cls = m.cls; if (int(m.level, 0, 2)) s.level = m.level;
+      if (typeof m.classic === 'boolean') s.classic = m.classic; if (typeof m.bots === 'boolean') s.bots = m.bots; return tell(r);
+    }
+    case 'start': {
+      if (!host || r.phase !== 'lobby') return;
+      const ps = [...r.players.values()], used = new Set(ps.map(p => p.racer)), order = ps.map(p => p.racer);
+      for (let i = order.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [order[i], order[k]] = [order[k], order[i]]; }
+      // computer racers fill the front of the grid, friends start side by side behind them
+      if (r.set.bots) for (let i = RACERS - 1; i >= 0; i--) if (!used.has(i)) order.unshift(i);
+      r.pids = {}; for (const i of order) r.pids[i] = null; for (const p of ps) r.pids[p.racer] = p.pid;
+      r.phase = 'race'; r.karts.clear(); r.fins.clear(); r.shots = []; tell(r); return all(r, { t: 'start', go: Date.now() + COUNTDOWN_MS, order });
+    }
+    case 'lobby': if (host && r.phase === 'race') { r.phase = 'lobby'; r.pids = null; r.karts.clear(); tell(r); } return;
+    case 's': { // kart positions: [racer, distance, lane, speed, side speed, heading, height, steer, drift, flags]
+      if (!r || !Array.isArray(m.k) || m.k.length > RACERS || !num(m.w)) return;
+      const now = Date.now(), at = Math.max(now - 700, Math.min(now + 50, Date.now() - Math.max(0, Math.min(700, m.w))));
+      for (const k of m.k) if (Array.isArray(k) && k.length === 10 && k.every(num) && owns(c, r, k[0])) r.karts.set(k[0], { from: c, at, s: k.join(), fresh: true });
+      return;
+    }
+    case 'use': if (r && owns(c, r, m.i) && ITEMS.includes(m.k) && num(m.x) && (m.to === null || int(m.to, 0, RACERS - 1))) {
+      if (m.k === 'Rocket' || m.k === 'Pulse') r.shots.push({ by: m.i, k: m.k, at: Date.now() });
+      all(r, { t: 'use', i: m.i, k: m.k, x: m.x, to: m.to }, c);
+    } return;
+    case 'emo': if (r && owns(c, r, m.i) && int(m.e, 0, 6)) { // taunts, at most about one a second per kart
+      const now = Date.now(), last = r.emos || (r.emos = {}); if (now - (last[m.i] || 0) < 1500) return; last[m.i] = now;
+      all(r, { t: 'emo', i: m.i, e: m.e }, c);
+    } return;
+    case 'hit': { // only counts if that kart really fired that shot in the last few seconds, and only once
+      if (!r || !owns(c, r, m.by) || !int(m.i, 0, RACERS - 1) || !(m.i in r.pids) || m.i === m.by) return;
+      const now = Date.now(); r.shots = r.shots.filter(s => now - s.at < 5000); const n = r.shots.findIndex(s => s.by === m.by && s.k === m.k);
+      if (n >= 0) { r.shots.splice(n, 1); all(r, { t: 'hit', by: m.by, i: m.i, k: m.k }, c); } return;
+    }
+    case 'fin': if (r && owns(c, r, m.i) && !r.fins.has(m.i) && num(m.time) && m.time > 5) { r.fins.add(m.i); all(r, { t: 'fin', i: m.i, time: m.time }, c); } return;
+  }
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const r of rooms.values()) if (r.phase === 'race' && r.players.size > 1) {
+    const list = [...r.karts.values()].filter(k => k.fresh); if (!list.length) continue;
+    for (const p of r.players.values()) { if (p.client.slow) continue; const k = list.filter(k => k.from !== p.client).map(k => '[' + (now - k.at) + ',' + k.s + ']'); if (k.length) p.client.text('{"t":"s","k":[' + k.join() + ']}'); }
+    for (const k of list) k.fresh = false;
+  }
+}, TICK_MS);
+setInterval(() => { const now = Date.now(); for (const c of clients) if (now - c.heard > SILENT_MS) c.close(1001); }, 3000);
+
+server.listen(PORT, () => console.log('Prism Drift is running on port ' + PORT));
+process.on('SIGTERM', () => { for (const c of clients) c.close(1012); server.close(); setTimeout(() => process.exit(0), 1500).unref(); });

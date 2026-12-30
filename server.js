@@ -4,7 +4,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const VERSION = 5;               // must match the game page
+const VERSION = 6;               // must match the game page
 const RACERS = 12, MAPS = 10;      // roster size and number of playable maps
 const FILL = 8;                    // computer racers fill a race up to this many karts; more real players than that can still all race
 const HOME = { 2: 10, 3: 11, 4: 7, 5: 8, 6: 9, 7: 9, 8: 9, 9: 9 }; // each map's own racer, always the first computer racer picked
@@ -12,7 +12,7 @@ const MAX_ROOMS = 400, MAX_CONNECTIONS = 1500, MAX_PER_ADDRESS = 40;
 const TICK_MS = 66;              // how often kart positions are passed on (about 15 a second)
 const SILENT_MS = 12000;         // drop a player we have not heard from
 const COUNTDOWN_MS = 5200;       // time from pressing Start to "Go!"
-const ITEMS = ['Rocket', 'Bomb', 'Snake', 'Candy bar', 'Ion Rush', 'Bubble Guard', 'Star Scoop', 'Slipstream', 'Gravity Well', 'Pulse'];
+const ITEMS = ['Rocket', 'Bomb', 'Snake', 'Candy bar', 'Ion Rush', 'Bubble Guard', 'Star Scoop', 'Slipstream', 'Gravity Well', 'Seeker Rocket'];
 
 // ---------- the page ----------
 const html = fs.readFileSync(path.join(__dirname, 'index.html'));
@@ -167,7 +167,7 @@ function handle(c, m) {
       return;
     }
     case 'use': if (r && owns(c, r, m.i) && ITEMS.includes(m.k) && num(m.x) && (m.to === null || int(m.to, 0, RACERS - 1))) {
-      if (m.k === 'Rocket' || m.k === 'Pulse') r.shots.push({ by: m.i, k: m.k, at: Date.now() });
+      if (m.k === 'Rocket' || m.k === 'Seeker Rocket') r.shots.push({ by: m.i, k: m.k, at: Date.now() });
       all(r, { t: 'use', i: m.i, k: m.k, x: m.x, to: m.to }, c);
     } return;
     case 'emo': if (r && owns(c, r, m.i) && int(m.e, 0, 6)) { // taunts, at most about one a second per kart
@@ -176,7 +176,7 @@ function handle(c, m) {
     } return;
     case 'hit': { // only counts if that kart really fired that shot in the last few seconds, and only once
       if (!r || !owns(c, r, m.by) || !int(m.i, 0, RACERS - 1) || !(m.i in r.pids) || m.i === m.by) return;
-      const now = Date.now(); r.shots = r.shots.filter(s => now - s.at < 5000); const n = r.shots.findIndex(s => s.by === m.by && s.k === m.k);
+      const now = Date.now(); r.shots = r.shots.filter(s => now - s.at < 12000); const n = r.shots.findIndex(s => s.by === m.by && s.k === m.k);
       if (n >= 0) { r.shots.splice(n, 1); all(r, { t: 'hit', by: m.by, i: m.i, k: m.k }, c); } return;
     }
     case 'fin': if (r && owns(c, r, m.i) && !r.fins.has(m.i) && num(m.time) && m.time > 5) { r.fins.add(m.i); all(r, { t: 'fin', i: m.i, time: m.time }, c); } return;

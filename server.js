@@ -5,7 +5,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), zlib =
 
 const PORT = process.env.PORT || 3000;
 const VERSION = 2;               // must match the game page
-const RACERS = 9, MAPS = 4;      // roster size and number of playable maps
+const RACERS = 9, MAPS = 5;      // roster size and number of playable maps
 const MAX_ROOMS = 400, MAX_CONNECTIONS = 1500, MAX_PER_ADDRESS = 40;
 const TICK_MS = 66;              // how often kart positions are passed on (about 15 a second)
 const SILENT_MS = 12000;         // drop a player we have not heard from

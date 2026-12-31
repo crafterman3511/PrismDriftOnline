@@ -4,12 +4,12 @@
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const VERSION = 8;               // must match the game page
-const RACERS = 13, MAPS = 14;      // roster size and number of playable maps
+const VERSION = 9;               // must match the game page
+const RACERS = 14, MAPS = 18;      // roster size and number of playable maps
 const SEATS = 12;                   // most real players in one room (there are 12 places on the start grid)
 const WATCHERS = 8;                 // people who can watch on top of that
 const FILL = 8;                    // computer racers fill a race up to this many karts; more real players than that can still all race
-const HOME = { 2: 11, 3: 12, 4: 7, 5: 8, 6: 9, 7: 9, 8: 9, 9: 9, 10: 10, 11: 10, 12: 10, 13: 10 }; // each map's own racer, always the first computer racer picked
+const HOME = { 2: 12, 3: 13, 4: 7, 5: 8, 6: 9, 7: 9, 8: 9, 9: 9, 10: 10, 11: 10, 12: 10, 13: 10, 14: 11, 15: 11, 16: 11, 17: 11 }; // each map's own racer, always the first computer racer picked
 const MAX_ROOMS = 400, MAX_CONNECTIONS = 1500, MAX_PER_ADDRESS = 40;
 const TICK_MS = 66;              // how often kart positions are passed on (about 15 a second)
 const SILENT_MS = 20000;         // call the line dead after this long without a word

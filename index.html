@@ -3577,8 +3577,8 @@ const rank=()=>[...done,...field.filter(r=>!done.includes(r)).sort((a,b)=>b.d-a.
 // inventory draw: weights follow race position, straight from the course file
 // the Snake joins the Prism items under two rules: only 4th place and back can draw it, and after anyone draws one there is a 60 second wait for the whole race
 const SNAKE={from:4,wait:60,share:.16};let snakeAt=-99;
-// 1st place: mostly the magnet, the bubble close behind, and hardly ever a speed boost
-const FIRST={'Star Scoop':38,'Bubble Guard':32,'Gravity Well':25,'Ion Rush':5};
+// 1st place: mostly the magnet, then the gravity well, then the bubble, and hardly ever a speed boost
+const FIRST={'Star Scoop':38,'Gravity Well':32,'Bubble Guard':25,'Ion Rush':5};
 function draw1(r){const p=rank().indexOf(r)+1;if((cup||!classic)&&p>=SNAKE.from&&t-snakeAt>=SNAKE.wait&&rnd()<SNAKE.share){snakeAt=t;return'Snake'}if(classic&&!cup){const q=p==1?CLASSIC.slice(0,3):CLASSIC;return q[rnd()*q.length|0]}const w=CFG.weightsByRank[p<3?'1-2':p<5?'3-4':'5-6'].map((v,i)=>p==1?FIRST[POOL[i]]||0:v);/* nobody is ahead of 1st place, so they never draw the Seeker */let n=rnd()*w.reduce((a,b)=>a+b);for(let i=0;i<w.length;i++)if((n-=w[i])<0)return POOL[i];return POOL[0]}
 const overPad=(r,p)=>near(r.d,p.d,3.5*U+2)&&abs(r.x-p.x)<2.5*U+1.5;
 function items(dt){

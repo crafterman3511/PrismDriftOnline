@@ -195,7 +195,9 @@ function handle(c, m) {
       if (!r || r.phase !== 'race') return; const p = r.players.get(c.pid); if (p.in) return; p.in = true;
       return c.send({ t: 'start', go: r.go, order: r.order, late: true, fins: [...r.fins] });
     }
-    case 'unwatch': { if (!r || r.phase !== 'race') return; const p = r.players.get(c.pid); if (Object.values(r.pids).includes(c.pid)) return; p.in = false; steady(r); return tell(r); }
+    case 'unwatch': { if (!r || r.phase !== 'race') return; const p = r.players.get(c.pid), i = Object.keys(r.pids).find(i => r.pids[i] === c.pid);
+      if (i !== undefined) { if (!r.fins.has(+i)) return; r.pids[i] = null; } p.in = false; // racers may go once they have finished; their kart coasts on as a computer racer
+      steady(r); return tell(r); }
     case 'set': {
       if (!host || r.phase !== 'lobby') return; const s = r.set;
       if (int(m.map, 0, MAPS - 1)) s.map = m.map; if (int(m.cls, 0, 2)) s.cls = m.cls; if (int(m.level, 0, 2)) s.level = m.level;

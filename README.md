@@ -49,3 +49,5 @@ Open the game once with internet and wait for "Saved. You can now play offline t
 ## Watching a race
 
 In a room, switch **Race** to **Watch** to sit out and spectate, or press **Watch race** to join one already running. Up to 8 people can watch on top of the 12 racers. Switch karts with the arrows on screen or the left and right keys.
+
+Players who finish a race watch the ones still driving until everyone is home, then the results appear.

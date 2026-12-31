@@ -15,7 +15,7 @@ const TICK_MS = 66;              // how often kart positions are passed on (abou
 const SILENT_MS = 20000;         // call the line dead after this long without a word
 const HOLD_MS = 180000;          // keep a dropped player's place this long, so they can slip back in
 const HOLD_ALONE_MS = 900000;    // ...and longer when nobody else is there (sharing the room code from another app)
-const COUNTDOWN_MS = 5200;       // time from pressing Start to "Go!"
+const COUNTDOWN_MS = 10400;      // time from pressing Start to "Go!": the look over the track, then the countdown
 const ITEMS = ['Rocket', 'Bomb', 'Snake', 'Candy bar', 'Ion Rush', 'Bubble Guard', 'Star Scoop', 'Slipstream', 'Gravity Well', 'Seeker Rocket'];
 
 // ---------- the page ----------

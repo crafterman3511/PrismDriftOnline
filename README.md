@@ -44,7 +44,7 @@ Open the address, then add it to your Home Screen (on iPhone: **Share**, then **
 
 ## Playing offline
 
-Open the game once with internet and wait for "Saved. You can now play offline too." After that it opens without a connection. Grand Prix and Quick Play work offline; online rooms need internet. New versions are picked up by themselves the next time there is a connection.
+Open the game once with internet and wait for "Saved. You can now play offline too." After that it opens without a connection. Grand Prix and Quick Play work offline; online rooms need internet. When a new version is out, the game asks each time it is opened: **Update now** installs it, **Maybe later** keeps the current one. Online rooms need the newest version.
 
 ## Watching a race
 

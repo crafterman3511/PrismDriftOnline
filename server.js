@@ -4,7 +4,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const VERSION = 9;               // must match the game page
+const VERSION = 10;              // must match the game page
 const RACERS = 14, MAPS = 18;      // roster size and number of playable maps
 const SEATS = 12;                   // most real players in one room (there are 12 places on the start grid)
 const WATCHERS = 8;                 // people who can watch on top of that
@@ -106,17 +106,18 @@ const rooms = new Map(), LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';  // no vowels, so cod
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const cleanName = s => String(typeof s === 'string' ? s : '').normalize('NFKC').replace(/[^\p{L}\p{N} _.\-!]/gu, '').trim().slice(0, 12) || 'Racer';
 function newCode() { for (let i = 0; i < 50; i++) { let c = ''; for (let k = 0; k < 4; k++) c += LETTERS[crypto.randomInt(LETTERS.length)]; if (!rooms.has(c)) return c; } return null; }
-function newRoom(code) { const r = { code, players: new Map(), host: null, owner: null, phase: 'lobby', set: { map: 0, cls: 0, level: 1, classic: false, bots: true }, pids: null, karts: new Map(), fins: new Map(), shots: [] }; rooms.set(code, r); return r; }
+function newRoom(code) { const r = { code, players: new Map(), host: null, owner: null, phase: 'lobby', chosen: false, set: { map: 0, cls: 0, level: 1, classic: false, bots: true }, pids: null, karts: new Map(), fins: new Map(), shots: [] }; rooms.set(code, r); return r; }
+const UNPICKED = -2;               // racer number of someone who will race but has not picked yet (-1 means they watch)
 const freeRacer = r => { const used = new Set([...r.players.values()].map(p => p.racer)); for (let i = 0; i < RACERS; i++) if (!used.has(i)) return i; return -1; };
 function tell(r) { // everyone gets the whole room each time it changes
-  const players = [...r.players.values()].map(p => ({ pid: p.pid, name: p.name, racer: p.racer, away: !p.client }));
-  const m = { t: 'room', code: r.code, host: r.host, players, set: r.set, phase: r.phase, pids: r.phase === 'race' ? r.pids : null };
+  const players = [...r.players.values()].map(p => ({ pid: p.pid, name: p.name, racer: p.racer, away: !p.client, vote: r.phase === 'vote' ? p.vote ?? null : null, ready: r.phase === 'pick' && !!p.ready }));
+  const m = { t: 'room', code: r.code, host: r.host, players, set: r.set, phase: r.phase, chosen: r.chosen, pids: r.phase === 'race' ? r.pids : null };
   for (const p of r.players.values()) if (p.client) p.client.send({ ...m, you: p.pid, key: p.key });
 }
 function all(r, m, except) { const s = JSON.stringify(m); for (const p of r.players.values()) if (p.client && p.client !== except) p.client.text(s); }
 const connected = r => [...r.players.values()].filter(p => p.client);
-const seated = r => [...r.players.values()].filter(p => p.racer >= 0); // racer -1 means this person watches instead of racing
-function endRace(r) { r.phase = 'lobby'; r.pids = null; r.karts.clear(); for (const p of r.players.values()) p.in = false; if (r.owner && r.players.get(r.owner)?.client) { r.host = r.owner; r.owner = null; } }
+const seated = r => [...r.players.values()].filter(p => p.racer !== -1); // racer -1 means this person watches instead of racing
+function endRace(r) { r.phase = 'lobby'; r.chosen = false; r.pids = null; r.karts.clear(); for (const p of r.players.values()) { p.in = p.ready = false; p.vote = null; } if (r.owner && r.players.get(r.owner)?.client) { r.host = r.owner; r.owner = null; } }
 // the host's device drives the computer racers, so during a race the host has to be someone who has the race on screen (p.in)
 function steady(r) {
   if (r.phase !== 'race' || !connected(r).length) return; const racing = new Set(Object.values(r.pids)), able = connected(r).filter(p => p.in).sort((a, b) => racing.has(b.pid) - racing.has(a.pid));
@@ -126,16 +127,16 @@ function steady(r) {
 function enter(c, r, name, like, key) {
   if (like !== -1 && seated(r).length >= SEATS) { const gone = seated(r).filter(p => !p.client).sort((a, b) => a.away - b.away)[0]; if (gone) r.players.delete(gone.pid); }
   if (r.players.size >= SEATS + WATCHERS) return c.send({ t: 'err', m: 'That room is full.' });
-  let racer = like === -1 || seated(r).length >= SEATS ? -1 : freeRacer(r); // all racing seats taken: come in and watch
-  if (racer >= 0 && int(like, 0, RACERS - 1) && ![...r.players.values()].some(p => p.racer === like)) racer = like;
-  r.players.set(c.pid, { pid: c.pid, name: cleanName(name), racer, client: c, away: 0, key: key || crypto.randomBytes(9).toString('hex') }); c.room = r; if (!r.host || !r.players.get(r.host)?.client) r.host = c.pid; tell(r);
+  let racer = like === -1 || seated(r).length >= SEATS ? -1 : UNPICKED; // all racing seats taken: come in and watch
+  if (racer === UNPICKED && int(like, 0, RACERS - 1) && ![...r.players.values()].some(p => p.racer === like)) racer = like;
+  r.players.set(c.pid, { pid: c.pid, name: cleanName(name), racer, vote: null, ready: false, client: c, away: 0, key: key || crypto.randomBytes(9).toString('hex') }); c.room = r; if (!r.host || !r.players.get(r.host)?.client) r.host = c.pid; tell(r);
 }
 // the line dropped (phone locked, another app opened, a tunnel): keep their place for a while
 function drop(c) {
   const r = c.room; if (!r) return; const p = r.players.get(c.pid); if (!p || p.client !== c) { c.room = null; return; }
-  c.room = null; p.client = null; p.in = false; p.away = Date.now(); if (r.host === c.pid) { const q = connected(r)[0]; if (q) { r.host = q.pid; r.owner = r.owner || c.pid; } }
+  c.room = null; p.client = null; p.in = p.ready = false; p.away = Date.now(); if (r.host === c.pid) { const q = connected(r)[0]; if (q) { r.host = q.pid; r.owner = r.owner || c.pid; } }
   if (r.pids) for (const i in r.pids) if (r.pids[i] === c.pid) r.pids[i] = null;
-  steady(r); tell(r);
+  steady(r); tell(r); maybeStart(r);
 }
 function leave(c) {
   const r = c.room; if (!r) return; c.room = null; r.players.delete(c.pid);
@@ -143,7 +144,34 @@ function leave(c) {
   if (r.owner === c.pid) r.owner = null; if (r.host === c.pid) { const q = connected(r)[0]; r.host = q ? q.pid : r.players.keys().next().value; }
   // their kart carries on as a computer racer, driven by the host's device
   if (r.pids) for (const i in r.pids) if (r.pids[i] === c.pid) r.pids[i] = null;
-  steady(r); tell(r);
+  steady(r); tell(r); maybeStart(r);
+}
+// from the room: settings, then the map vote, then racers, then the race
+const STEPS = { lobby: ['vote'], vote: ['lobby', 'pick'], pick: ['vote'] };
+function moveTo(r, to) {
+  if (!STEPS[r.phase]?.includes(to) || to === 'pick' && !r.chosen) return;
+  if (r.phase === 'lobby') { r.chosen = false; for (const p of r.players.values()) p.vote = null; }
+  for (const p of r.players.values()) p.ready = false;
+  r.phase = to; tell(r);
+}
+const lineUp = r => connected(r).filter(p => p.racer !== -1);
+// everyone who is racing has picked and pressed Ready up. A brief dropout gets a few seconds to come back
+function maybeStart(r) { if (r.phase !== 'pick' || seated(r).some(p => !p.client && Date.now() - p.away < 10000)) return; const ps = lineUp(r); if (ps.length && ps.every(p => p.ready && p.racer >= 0) && (r.set.bots || ps.length > 1)) startRace(r); }
+function startRace(r) {
+  for (const p of lineUp(r)) if (p.racer < 0) p.racer = freeRacer(r); // the host started without waiting for them
+  const ps = lineUp(r).filter(p => p.racer >= 0), used = new Set([...r.players.values()].map(p => p.racer)), order = ps.map(p => p.racer);
+  for (let i = order.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [order[i], order[k]] = [order[k], order[i]]; }
+  // computer racers fill the front of the grid, friends start side by side behind them
+  if (r.set.bots && order.length < FILL) {
+    const home = HOME[r.set.map], pool = []; for (let i = 0; i < RACERS; i++) if (!used.has(i) && i !== home) pool.push(i);
+    for (let i = pool.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [pool[i], pool[k]] = [pool[k], pool[i]]; }
+    if (home !== undefined && !used.has(home)) pool.unshift(home);
+    const bots = pool.slice(0, FILL - order.length); if (bots.length > 1) bots.push(...bots.splice(0, crypto.randomInt(bots.length)));
+    order.unshift(...bots);
+  }
+  if (!order.length || !r.set.bots && order.length < 2) return; for (const p of connected(r)) p.in = true;
+  r.pids = {}; for (const i of order) r.pids[i] = null; for (const p of ps) r.pids[p.racer] = p.pid;
+  r.phase = 'race'; r.karts.clear(); r.fins.clear(); r.shots = []; tell(r); r.go = Date.now() + COUNTDOWN_MS; r.order = order; all(r, { t: 'start', go: r.go, order });
 }
 const owns = (c, r, i) => r.phase === 'race' && r.pids && i in r.pids && (r.pids[i] === c.pid || (r.pids[i] === null && r.host === c.pid));
 const num = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e6;
@@ -177,19 +205,19 @@ function handle(c, m) {
       if (p) {
         const old = p.client; if (old && old !== c) { old.room = null; old.close(1000); }
         c.pid = p.pid; c.room = room; p.client = c; p.away = 0; if (!room.players.get(room.host)?.client) room.host = p.pid;
-        if (room.owner === p.pid && room.phase === 'lobby') { room.host = p.pid; room.owner = null; } steady(room); return tell(room);
+        if (room.owner === p.pid && room.phase !== 'race') { room.host = p.pid; room.owner = null; } steady(room); return tell(room);
       }
       enter(c, room, m.name, m.racer, key); if (room.reborn && m.host === true && c.room === room && room.phase === 'lobby') { room.host = c.pid; room.reborn = false; tell(room); } return;
     }
     case 'leave': return leave(c);
     case 'racer': {
-      if (!r || !int(m.i, 0, RACERS - 1)) return; const p = r.players.get(c.pid);
+      if (!r || r.phase === 'race' || !int(m.i, 0, RACERS - 1)) return; const p = r.players.get(c.pid); if (p.ready) return;
       for (const q of r.players.values()) if (q !== p && q.racer === m.i) return tell(r);
-      if (p.racer < 0 && seated(r).length >= SEATS) return tell(r); p.racer = m.i; return tell(r);
+      if (p.racer === -1 && seated(r).length >= SEATS) return tell(r); p.racer = m.i; return tell(r);
     }
     case 'sit': { // sit out and watch, or come back to race
       if (!r || typeof m.on !== 'boolean') return; const p = r.players.get(c.pid); if (r.pids && Object.values(r.pids).includes(c.pid)) return;
-      if (m.on) p.racer = -1; else if (p.racer < 0 && seated(r).length < SEATS) p.racer = freeRacer(r); return tell(r);
+      p.ready = false; if (m.on) p.racer = -1; else if (p.racer === -1 && seated(r).length < SEATS) p.racer = UNPICKED; tell(r); return maybeStart(r);
     }
     case 'watch': { // join a race that is already running, as a spectator
       if (!r || r.phase !== 'race') return; const p = r.players.get(c.pid); if (p.in) return; p.in = true;
@@ -199,26 +227,20 @@ function handle(c, m) {
       if (i !== undefined) { if (!r.fins.has(+i)) return; r.pids[i] = null; } p.in = false; // racers may go once they have finished; their kart coasts on as a computer racer
       steady(r); return tell(r); }
     case 'set': {
-      if (!host || r.phase !== 'lobby') return; const s = r.set;
-      if (int(m.map, 0, MAPS - 1)) s.map = m.map; if (int(m.cls, 0, 2)) s.cls = m.cls; if (int(m.level, 0, 2)) s.level = m.level;
+      if (!host) return; const s = r.set;
+      if (r.phase === 'vote' && int(m.map, 0, MAPS - 1)) { s.map = m.map; r.chosen = true; return tell(r); }
+      if (r.phase !== 'lobby') return; if (int(m.cls, 0, 2)) s.cls = m.cls; if (int(m.level, 0, 2)) s.level = m.level;
       if (typeof m.classic === 'boolean') s.classic = m.classic; if (typeof m.bots === 'boolean') s.bots = m.bots; return tell(r);
     }
-    case 'start': {
-      if (!host || r.phase !== 'lobby') return;
-      const ps = connected(r).filter(p => p.racer >= 0), used = new Set([...r.players.values()].map(p => p.racer)), order = ps.map(p => p.racer);
-      for (let i = order.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [order[i], order[k]] = [order[k], order[i]]; }
-      // computer racers fill the front of the grid, friends start side by side behind them
-      if (r.set.bots && order.length < FILL) {
-        const home = HOME[r.set.map], pool = []; for (let i = 0; i < RACERS; i++) if (!used.has(i) && i !== home) pool.push(i);
-        for (let i = pool.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [pool[i], pool[k]] = [pool[k], pool[i]]; }
-        if (home !== undefined && !used.has(home)) pool.unshift(home);
-        const bots = pool.slice(0, FILL - order.length); if (bots.length > 1) bots.push(...bots.splice(0, crypto.randomInt(bots.length)));
-        order.unshift(...bots);
-      }
-      if (!order.length) return; for (const p of connected(r)) p.in = true;
-      r.pids = {}; for (const i of order) r.pids[i] = null; for (const p of ps) r.pids[p.racer] = p.pid;
-      r.phase = 'race'; r.karts.clear(); r.fins.clear(); r.shots = []; tell(r); r.go = Date.now() + COUNTDOWN_MS; r.order = order; return all(r, { t: 'start', go: r.go, order });
+    case 'step': if (host && typeof m.to === 'string') moveTo(r, m.to); return;
+    case 'vote': { // which map this player would like; the same map again takes it back
+      if (!r || r.phase !== 'vote' || !int(m.i, 0, MAPS - 1)) return; const p = r.players.get(c.pid); p.vote = p.vote === m.i ? null : m.i; return tell(r);
     }
+    case 'ready': {
+      if (!r || r.phase !== 'pick' || typeof m.on !== 'boolean') return; const p = r.players.get(c.pid); if (p.racer < 0 || p.ready === m.on) return;
+      p.ready = m.on; tell(r); return maybeStart(r);
+    }
+    case 'start': if (host && r.phase === 'pick') startRace(r); return; // the host can go without waiting for someone who is away from their device
     case 'lobby': if (host && r.phase === 'race') { endRace(r); tell(r); } return;
     case 's': { // kart positions: [racer, distance, lane, speed, side speed, heading, height, steer, drift, flags]
       if (!r || !Array.isArray(m.k) || m.k.length > RACERS || !num(m.w)) return;
@@ -251,7 +273,7 @@ setInterval(() => {
   }
 }, TICK_MS);
 setInterval(() => { const now = Date.now(); for (const c of clients) if (now - c.heard > SILENT_MS) c.close(1001);
-  for (const r of [...rooms.values()]) { // places held too long are given up
+  for (const r of [...rooms.values()]) { maybeStart(r); // places held too long are given up
     const limit = connected(r).length ? HOLD_MS : HOLD_ALONE_MS; let cut = false; for (const p of [...r.players.values()]) if (!p.client && now - p.away > limit) { r.players.delete(p.pid); if (r.owner === p.pid) r.owner = null; cut = true; }
     if (!r.players.size) rooms.delete(r.code); else if (cut) { if (!r.players.has(r.host)) r.host = (connected(r)[0] || [...r.players.values()][0]).pid; steady(r); tell(r); }
   }

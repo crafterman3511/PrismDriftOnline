@@ -190,6 +190,7 @@ body:not(.cp) #cpad,.kb #cpad,body.cp #steer{display:none}body.cp:not(.kb) #u{bo
 .bub.boo i{width:auto;height:auto;padding:.30em .62em .34em;border-radius:.62em;background:#fff;border:4px solid #3fe6d2;color:#4a1f9c;font:900 42px/1 race,Arial,sans-serif;font-style:normal;letter-spacing:.02em;transform:rotate(-3deg);white-space:nowrap;animation:none;display:block;box-shadow:0 5px 0 #1a0c3a55}
 .bub.boo{--c:#3fe6d2!important}
 #rlist li.away{opacity:.55}#rlist li.away span{color:#ffd46a}#rwait.off{color:#ffd46a}
+#offnote{position:fixed;z-index:60;left:50%;top:max(10px,calc(env(safe-area-inset-top,0px) + 6px));transform:translateX(-50%);white-space:nowrap;border:1px solid #8fe9ff88;border-radius:999px;background:#150c40f2;color:#fff;font:600 14px/1 Arial,sans-serif;padding:11px 16px}#offnote:not(:disabled){background:#ffd83d;color:#160d3c;border-color:#fff8}
 
 #tmenu #netbtn{background:#0f87b4;border-color:#a8f1ff}#netbtn svg{height:.85em}
 #online,#room{overflow:auto;padding:max(3vh,calc(12px + env(safe-area-inset-top,0px))) max(4vw,16px,env(safe-area-inset-right,0px)) max(3vh,calc(16px + env(safe-area-inset-bottom,0px))) max(4vw,16px,env(safe-area-inset-left,0px));background:radial-gradient(80% 60% at 70% 0,#3a1c86,transparent),linear-gradient(#150c40,#0b0a28)}
@@ -3775,7 +3776,7 @@ function connect(then){error('');clearTimeout(again1);if(ws&&ws.readyState==1){t
  w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}hear(m)};
  w.onclose=()=>{clearTimeout(late);if(ws!==w)return;ws=null;busy(false);dropped()}}
 // the line went dead. Stay where you are and get back in with the same seat; only give up after a few minutes of trying
-function dropped(){if(!seat){error('Could not connect. Check your internet and try again.');return}
+function dropped(){if(!seat){error(navigator.onLine===false?'You’re offline. Online rooms need internet, but Grand Prix and Quick Play still work.':'Could not connect. Check your internet and try again.');return}
   if(NET.racing&&!NET.lost){for(const r of field){r.pid=null;drop(r)}NET.host=true;say('Connection lost. Finishing with computer racers.',0,2.6);NET.lost=true}
   draw2();if(++tries>45){const c=seat.code;if(!NET.racing){unseat();NET.on=false;room=null;screen('Could not get back into the room. You can try the same code again.',c)}return}
   clearTimeout(again1);again1=setTimeout(back,[250,700,1500,3000][tries-1]||5000)}
@@ -3787,8 +3788,8 @@ const keep=()=>{const p=mine();seat={code:room.code,key:room.key,name:p?.name,ra
 function hear(m){const n=performance.now();heardAt=n;hush1=0;
  if(m.t=='p'){const d=n-m.c;if(d<best+4){best=min(best,d);offset=m.s+d/2-n}else best+=2;// a reply held up by a busy moment says nothing about the connection
   rtt+=(min(d,best*1.5+15)-rtt)*.3}
- else if(m.t=='err'){busy(false);if(seat){// could not take the seat back
-   if(m.old){let r=0;try{r=+sessionStorage.getItem('pd-rl')||0;sessionStorage.setItem('pd-rl',Date.now())}catch{r=Date.now()}if(Date.now()-r>60000){location.reload();return}}unseat();if(!NET.racing){NET.on=false;room=null;screen(m.m)}return}error(m.m)}
+ else if(m.t=='err'){busy(false);if(m.old&&!seat&&window.PDOFF){error('Getting the newest version…',true);PDOFF.reload();return}if(seat){// could not take the seat back
+   if(m.old){let r=0;try{r=+sessionStorage.getItem('pd-rl')||0;sessionStorage.setItem('pd-rl',Date.now())}catch{r=Date.now()}if(Date.now()-r>60000){if(window.PDOFF)PDOFF.reload();else location.reload();return}}unseat();if(!NET.racing){NET.on=false;room=null;screen(m.m)}return}error(m.m)}
  else if(m.t=='room'){const first=!room;room=m;NET.on=true;tries=0;keep();busy(false);if(NET.racing&&NET.lost){if(state=='done')netUi(true);return}// still finishing the race alone
   NET.host=amHost();if(NET.racing&&m.phase=='race')seats(m.pids);if(m.phase=='lobby'&&!NET.racing)trackPick=m.set.map;
   MUSIC.get(m.set.map);if(m.phase=='lobby'&&(NET.racing||state!='room'))lobby();else if(first||state=='room')lobby();else if(state=='done')netUi(true);draw2()}
@@ -3838,6 +3839,29 @@ const asked=(new URLSearchParams(location.search).get('room')||'').toUpperCase()
 // the page itself was reloaded while you were in a room (phones do this when memory runs low): go straight back in
 else{let s=null;try{s=JSON.parse(sessionStorage.getItem('pd-seat'))}catch{}if(s&&s.code&&s.key&&Date.now()-s.at<9e5)loading.then(()=>{screen('',s.code);error('Getting you back into room '+s.code+'…',true);seat=s;back()});else unseat()}}
 
+</script>
+<script>
+// ---------- offline copy: keeps the newest game saved on this device, so it opens without internet ----------
+(()=>{if(!('serviceWorker'in navigator)||!('caches'in window)||location.protocol=='file:')return;
+const had=!!navigator.serviceWorker.controller,note=document.createElement('button');note.id='offnote';note.hidden=true;document.body.append(note);
+let touched=false,busy=null,last=0,tries=0,fresh=false;for(const k of['pointerdown','keydown'])addEventListener(k,()=>touched=true,{once:true,capture:true});
+const where=()=>{try{return state}catch{return''}},tell=(t,tap,ms)=>{note.textContent=t;note.disabled=!tap;note.onclick=tap||null;note.want=true;if(ms)setTimeout(()=>note.want=false,ms)};
+setInterval(()=>{note.hidden=!(note.want&&where()=='title')},300);
+// 'same' already newest, 'new' a newer one was saved, 'first' saved for the first time, null could not check
+async function get(){const v=(await(await fetch('/version',{cache:'no-store'})).text()).trim();if(!/^[0-9a-f]{40}$/.test(v))return null;
+ const box=await caches.open('prism-drift'),old=await box.match('/'),was=old&&old.headers.get('X-Game');if(was===v)return'same';
+ const r=await fetch('/?v='+v.slice(0,8),{cache:'no-store'}),g=r.headers.get('X-Game');if(!r.ok||!g)return null;// anything else, like the host's "waking up" page, is never saved
+ const b=await r.blob();if(b.size<1e6)return null;
+ for(const f of['/icon-180.png','/icon-192.png','/icon-512.png','/apple-touch-icon.png','/manifest.webmanifest'])try{const x=await fetch(f,{cache:'no-store'});if(x.ok)await box.put(f,x)}catch{}
+ await box.put('/',new Response(b,{headers:{'Content-Type':'text/html; charset=utf-8','X-Game':g,'Content-Security-Policy':"frame-ancestors 'self'",'Referrer-Policy':'no-referrer'}}));return old?'new':'first'}
+const check=()=>busy||(busy=get().catch(()=>null).then(r=>{busy=null;last=Date.now();return r}));
+window.PDOFF={check,async reload(){await check();location.reload()}};
+async function look(){if(fresh)return;const r=await check();if(r==null){if(++tries<8&&navigator.onLine!==false)setTimeout(look,15000);return}tries=0;
+ if(r=='first'){navigator.storage?.persist?.().catch(()=>{});tell('Saved. You can now play offline too.',null,6000)}
+ if(r=='new'&&had){fresh=true;let ok=false;try{ok=!sessionStorage.getItem('pd-up');sessionStorage.setItem('pd-up','1')}catch{}
+  if(ok&&!touched&&(where()=='title'||!where()))location.reload();else tell('New version ready. Tap to update',()=>location.reload())}else if(r=='same')try{sessionStorage.removeItem('pd-up')}catch{}}
+navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{});setTimeout(look,4000);
+addEventListener('online',()=>{tries=0;look()});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>6e5){tries=0;look()}})})();
 </script>
 <script>
 // let the title appear first, then start the game behind it

@@ -20,18 +20,19 @@ const ITEMS = ['Rocket', 'Bomb', 'Snake', 'Candy bar', 'Ion Rush', 'Bubble Guard
 // ---------- the page ----------
 const html = fs.readFileSync(path.join(__dirname, 'index.html'));
 const packed = zlib.gzipSync(html, { level: 9 });
-const etag = '"' + crypto.createHash('sha1').update(html).digest('hex') + '"';
+const stamp = crypto.createHash('sha1').update(html).digest('hex'), etag = '"' + stamp + '"';
 // the Home Screen icon and app details; the game still runs if any of these files is missing
 const extras = new Map();
-for (const [url, file, type] of [['/apple-touch-icon.png', 'icon-180.png', 'image/png'], ['/icon-192.png', 'icon-192.png', 'image/png'], ['/icon-512.png', 'icon-512.png', 'image/png'], ['/manifest.webmanifest', 'manifest.webmanifest', 'application/manifest+json']])
+for (const [url, file, type] of [['/apple-touch-icon.png', 'icon-180.png', 'image/png'], ['/icon-192.png', 'icon-192.png', 'image/png'], ['/icon-512.png', 'icon-512.png', 'image/png'], ['/icon-180.png', 'icon-180.png', 'image/png'], ['/manifest.webmanifest', 'manifest.webmanifest', 'application/manifest+json'], ['/sw.js', 'sw.js', 'text/javascript; charset=utf-8']])
   try { extras.set(url, { body: fs.readFileSync(path.join(__dirname, file)), type }); } catch { console.log('Not found, skipping: ' + file); }
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+  if (url === '/version') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); return res.end(stamp); } // which game page is newest, so saved copies know when to update
   const extra = (req.method === 'GET' || req.method === 'HEAD') && extras.get(url);
-  if (extra) { res.writeHead(200, { 'Content-Type': extra.type, 'Content-Length': extra.body.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); return res.end(req.method === 'HEAD' ? undefined : extra.body); }
+  if (extra) { res.writeHead(200, { 'Content-Type': extra.type, 'Content-Length': extra.body.length, 'Cache-Control': url === '/sw.js' ? 'no-cache' : 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); return res.end(req.method === 'HEAD' ? undefined : extra.body); }
   if ((req.method !== 'GET' && req.method !== 'HEAD') || (url !== '/' && url !== '/index.html')) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
-  const head = { ETag: etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'self'", Vary: 'Accept-Encoding' };
+  const head = { ETag: etag, 'X-Game': stamp, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'self'", Vary: 'Accept-Encoding' };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }
   head['Content-Type'] = 'text/html; charset=utf-8';
   const zip = /\bgzip\b/.test(req.headers['accept-encoding'] || ''), body = zip ? packed : html;
@@ -142,7 +143,7 @@ function handle(c, m) {
     case 'p': return c.send({ t: 'p', c: num(m.c) || typeof m.c === 'number' ? m.c : 0, s: Date.now() });
     case 'create': case 'join': {
       if (r) leave(c);
-      if (m.v !== VERSION) return c.send({ t: 'err', m: 'The game was updated. Please reload the page.' });
+      if (m.v !== VERSION) return c.send({ t: 'err', old: 1, m: 'The game was updated. Please reload the page.' });
       if (m.t === 'create') {
         const code = rooms.size < MAX_ROOMS && newCode(); if (!code) return c.send({ t: 'err', m: 'The server is full right now. Try again soon.' });
         const room = newRoom(code); return enter(c, room, m.name);

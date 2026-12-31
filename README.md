@@ -8,6 +8,7 @@ This folder is the whole website: the game, and the small server that connects p
 | `server.js` | Shows the game and passes messages between players |
 | `icon-180.png`, `icon-192.png`, `icon-512.png` | The icon for phone Home Screens |
 | `manifest.webmanifest` | The app's name and icon for phones |
+| `sw.js` | Lets the game open without internet after the first visit |
 | `package.json` | Tells the host how to start it |
 | `render.yaml` | Optional settings for Render |
 
@@ -40,3 +41,7 @@ Open the address, then add it to your Home Screen (on iPhone: **Share**, then **
 - Anyone who has a room's code can join it. Names are typed by players and are not checked.
 - To update the game, upload the new files to the same GitHub repository. Render updates the site by itself.
 - To run it on your own computer: install Node 18 or newer, open this folder in a terminal, run `node server.js`, and visit http://localhost:3000.
+
+## Playing offline
+
+Open the game once with internet and wait for "Saved. You can now play offline too." After that it opens without a connection. Grand Prix and Quick Play work offline; online rooms need internet. New versions are picked up by themselves the next time there is a connection.

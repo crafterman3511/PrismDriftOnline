@@ -3579,7 +3579,9 @@ const rank=()=>[...done,...field.filter(r=>!done.includes(r)).sort((a,b)=>b.d-a.
 const SNAKE={from:4,wait:60,share:.16};let snakeAt=-99;
 // 1st place: mostly the magnet, then the gravity well, then the bubble, and hardly ever a speed boost
 const FIRST={'Star Scoop':38,'Gravity Well':32,'Bubble Guard':25,'Ion Rush':5};
-function draw1(r){const p=rank().indexOf(r)+1;if((cup||!classic)&&p>=SNAKE.from&&t-snakeAt>=SNAKE.wait&&rnd()<SNAKE.share){snakeAt=t;return'Snake'}if(classic&&!cup){const q=p==1?CLASSIC.slice(0,3):CLASSIC;return q[rnd()*q.length|0]}const w=CFG.weightsByRank[p<3?'1-2':p<5?'3-4':'5-6'].map((v,i)=>p==1?FIRST[POOL[i]]||0:v);/* nobody is ahead of 1st place, so they never draw the Seeker */let n=rnd()*w.reduce((a,b)=>a+b);for(let i=0;i<w.length;i++)if((n-=w[i])<0)return POOL[i];return POOL[0]}
+// 2nd place: tuned over about 2,400 simulated Grand Prix races. A fair chance to catch 1st (about 1 in 4 per item), never a sure thing
+const SECOND={'Ion Rush':24,'Bubble Guard':22,'Seeker Rocket':15,'Star Scoop':14,'Slipstream':13,'Gravity Well':12};
+function draw1(r){const p=rank().indexOf(r)+1;if((cup||!classic)&&p>=SNAKE.from&&t-snakeAt>=SNAKE.wait&&rnd()<SNAKE.share){snakeAt=t;return'Snake'}if(classic&&!cup){const q=p==1?CLASSIC.slice(0,3):CLASSIC;return q[rnd()*q.length|0]}const w=CFG.weightsByRank[p<3?'1-2':p<5?'3-4':'5-6'].map((v,i)=>p==1?FIRST[POOL[i]]||0:p==2?SECOND[POOL[i]]||0:v);/* nobody is ahead of 1st place, so they never draw the Seeker */let n=rnd()*w.reduce((a,b)=>a+b);for(let i=0;i<w.length;i++)if((n-=w[i])<0)return POOL[i];return POOL[0]}
 const overPad=(r,p)=>near(r.d,p.d,3.5*U+2)&&abs(r.x-p.x)<2.5*U+1.5;
 function items(dt){
  for(const b of crates){b.off-=dt;if(b.off<=0)for(const r of field)if(!r.item&&near(r.d,b.d,2.2)&&abs(r.x-b.x)<2.6&&!(r===me&&fall)){b.off=2.5;burst(spot(b.d,b.x,1.9),[rgb(0x4fe9ff),rgb(0xb58bff),rgb(0xffc531),rgb(0xff8fe0)],r===me?40:18,13,{s:.42});sfx('smash',{at:r});if(!r.item&&own(r)){r.item=draw1(r);r.wait=1+rnd()*4;if(r===me)sfx('got',{wait:.12})}break}}

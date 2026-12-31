@@ -4,10 +4,11 @@
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const VERSION = 6;               // must match the game page
-const RACERS = 12, MAPS = 10;      // roster size and number of playable maps
+const VERSION = 7;               // must match the game page
+const RACERS = 13, MAPS = 14;      // roster size and number of playable maps
+const SEATS = 12;                   // most real players in one room (there are 12 places on the start grid)
 const FILL = 8;                    // computer racers fill a race up to this many karts; more real players than that can still all race
-const HOME = { 2: 10, 3: 11, 4: 7, 5: 8, 6: 9, 7: 9, 8: 9, 9: 9 }; // each map's own racer, always the first computer racer picked
+const HOME = { 2: 11, 3: 12, 4: 7, 5: 8, 6: 9, 7: 9, 8: 9, 9: 9, 10: 10, 11: 10, 12: 10, 13: 10 }; // each map's own racer, always the first computer racer picked
 const MAX_ROOMS = 400, MAX_CONNECTIONS = 1500, MAX_PER_ADDRESS = 40;
 const TICK_MS = 66;              // how often kart positions are passed on (about 15 a second)
 const SILENT_MS = 12000;         // drop a player we have not heard from
@@ -109,7 +110,7 @@ function tell(r) { // everyone gets the whole room each time it changes
 }
 function all(r, m, except) { const s = JSON.stringify(m); for (const p of r.players.values()) if (p.client !== except) p.client.text(s); }
 function enter(c, r, name) {
-  const racer = freeRacer(r); if (racer < 0) return c.send({ t: 'err', m: 'That room is full.' });
+  const racer = r.players.size >= SEATS ? -1 : freeRacer(r); if (racer < 0) return c.send({ t: 'err', m: 'That room is full.' });
   r.players.set(c.pid, { pid: c.pid, name: cleanName(name), racer, client: c }); c.room = r; if (!r.host) r.host = c.pid; tell(r);
 }
 function leave(c) {

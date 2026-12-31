@@ -26,12 +26,21 @@ const stamp = crypto.createHash('sha1').update(html).digest('hex'), etag = '"' +
 const extras = new Map();
 for (const [url, file, type] of [['/apple-touch-icon.png', 'icon-180.png', 'image/png'], ['/icon-192.png', 'icon-192.png', 'image/png'], ['/icon-512.png', 'icon-512.png', 'image/png'], ['/icon-180.png', 'icon-180.png', 'image/png'], ['/manifest.webmanifest', 'manifest.webmanifest', 'application/manifest+json'], ['/sw.js', 'sw.js', 'text/javascript; charset=utf-8']])
   try { extras.set(url, { body: fs.readFileSync(path.join(__dirname, file)), type }); } catch { console.log('Not found, skipping: ' + file); }
+// music, voices and pictures: one file holding many, each sent on its own so the page itself stays small and opens fast
+const media = new Map();
+try {
+  const all = fs.readFileSync(path.join(__dirname, 'media.bin')), n = all.readUInt32BE(0), base = 4 + n;
+  for (const [name, type, hash, at, size] of JSON.parse(all.subarray(4, base).toString())) media.set(name, { type, hash, body: all.subarray(base + at, base + at + size) });
+} catch { console.log('media.bin is missing: the game runs, but without recorded music, voices and map pictures'); }
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
   if (url === '/version') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); return res.end(stamp); } // which game page is newest, so saved copies know when to update
   const extra = (req.method === 'GET' || req.method === 'HEAD') && extras.get(url);
   if (extra) { res.writeHead(200, { 'Content-Type': extra.type, 'Content-Length': extra.body.length, 'Cache-Control': url === '/sw.js' ? 'no-cache' : 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); return res.end(req.method === 'HEAD' ? undefined : extra.body); }
+  const piece = /^\/m\/([0-9a-f]{12})\/([\w.-]+)$/.exec(url), file = piece && (req.method === 'GET' || req.method === 'HEAD') && media.get(piece[2]);
+  // the hash in the address changes with the contents, so browsers may keep these for good. An older page still gets the newest file, but shouldn't keep it
+  if (file) { res.writeHead(200, { 'Content-Type': file.type, 'Content-Length': file.body.length, 'Cache-Control': file.hash === piece[1] ? 'public, max-age=31536000, immutable' : 'no-store', 'X-Content-Type-Options': 'nosniff' }); return res.end(req.method === 'HEAD' ? undefined : file.body); }
   if ((req.method !== 'GET' && req.method !== 'HEAD') || (url !== '/' && url !== '/index.html')) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
   const head = { ETag: etag, 'X-Game': stamp, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'self'", Vary: 'Accept-Encoding' };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }

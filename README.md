@@ -5,6 +5,7 @@ This folder is the whole website: the game, and the small server that connects p
 | File | What it is |
 |---|---|
 | `index.html` | The game |
+| `media.bin` | The music, voices, map and racer pictures, sent after the game opens so it starts fast |
 | `server.js` | Shows the game and passes messages between players |
 | `icon-180.png`, `icon-192.png`, `icon-512.png` | The icon for phone Home Screens |
 | `manifest.webmanifest` | The app's name and icon for phones |

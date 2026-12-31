@@ -6,6 +6,8 @@ This folder is the whole website: the game, and the small server that connects p
 |---|---|
 | `index.html` | The game |
 | `server.js` | Shows the game and passes messages between players |
+| `icon-180.png`, `icon-192.png`, `icon-512.png` | The icon for phone Home Screens |
+| `manifest.webmanifest` | The app's name and icon for phones |
 | `package.json` | Tells the host how to start it |
 | `render.yaml` | Optional settings for Render |
 
@@ -26,6 +28,10 @@ You need a free GitHub account and a free Render account. Nothing to install.
 ## Play
 
 Open the address, tap **Play online**, then **Create room**. Send friends the code, or tap **Share invite** to send a link.
+
+## On a phone
+
+Open the address, then add it to your Home Screen (on iPhone: **Share**, then **Add to Home Screen**). It opens full screen from its own icon.
 
 ## Good to know
 

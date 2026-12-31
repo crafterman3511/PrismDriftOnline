@@ -18,9 +18,15 @@ const ITEMS = ['Rocket', 'Bomb', 'Snake', 'Candy bar', 'Ion Rush', 'Bubble Guard
 const html = fs.readFileSync(path.join(__dirname, 'index.html'));
 const packed = zlib.gzipSync(html, { level: 9 });
 const etag = '"' + crypto.createHash('sha1').update(html).digest('hex') + '"';
+// the Home Screen icon and app details; the game still runs if any of these files is missing
+const extras = new Map();
+for (const [url, file, type] of [['/apple-touch-icon.png', 'icon-180.png', 'image/png'], ['/icon-192.png', 'icon-192.png', 'image/png'], ['/icon-512.png', 'icon-512.png', 'image/png'], ['/manifest.webmanifest', 'manifest.webmanifest', 'application/manifest+json']])
+  try { extras.set(url, { body: fs.readFileSync(path.join(__dirname, file)), type }); } catch { console.log('Not found, skipping: ' + file); }
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+  const extra = (req.method === 'GET' || req.method === 'HEAD') && extras.get(url);
+  if (extra) { res.writeHead(200, { 'Content-Type': extra.type, 'Content-Length': extra.body.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); return res.end(req.method === 'HEAD' ? undefined : extra.body); }
   if ((req.method !== 'GET' && req.method !== 'HEAD') || (url !== '/' && url !== '/index.html')) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
   const head = { ETag: etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'self'", Vary: 'Accept-Encoding' };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }

@@ -3414,10 +3414,31 @@ const CUPS=[{name:'Crown Cup',tracks:[0,1,4,5]},{name:'Cassette Cup',tracks:[6,7
 // pace: share of their own top speed on clear straights. delay: seconds before acting on something new. look: how early they slow for bends (m-ish).
 // bend: how much speed they give up in tight bends. line: how far they move to the inside. miss, pad, crate, dodge, slide: chances. tier: best drift boost.
 // start and cap: when catch-up begins (seconds behind you) and the most extra pace it can give.
+// slide: how often they drift through a bend. trick: how often they trick off a jump. gem: how often they steer for a star.
+// hold: longest they save an item for the right moment (seconds). dull: how often they just fire it off instead.
 const RIVALS=[
- {pace:.97, delay:.42,look:58,bend:.13,line:4,  miss:.15,pad:.55,crate:.55,dodge:.86, slide:.20,tier:1,start:3.5,cap:.04},
- {pace:.985,delay:.25,look:44,bend:.11,line:5.5,miss:.08,pad:.72,crate:.75,dodge:.94, slide:.38,tier:2,start:3,  cap:.06},
- {pace:1,   delay:.13,look:26,bend:.06,line:8,  miss:.02,pad:.88,crate:.90,dodge:.98, slide:.55,tier:2,start:2.5,cap:.08}];
+ {pace:.97, delay:.42,look:58,bend:.13,line:4,  miss:.15,pad:.55,crate:.55,gem:.30,dodge:.86, slide:.55,tier:1,trick:.25,hold:3,dull:.55,start:3.5,cap:.04},
+ {pace:.985,delay:.25,look:44,bend:.11,line:5.5,miss:.08,pad:.72,crate:.75,gem:.45,dodge:.94, slide:.80,tier:2,trick:.55,hold:6,dull:.25,start:3,  cap:.06},
+ {pace:1,   delay:.13,look:26,bend:.06,line:8,  miss:.02,pad:.88,crate:.90,gem:.60,dodge:.98, slide:.95,tier:3,trick:.85,hold:9,dull:.08,start:2.5,cap:.08}];
+// Extra drifting makes rivals quicker, so their plain speed gives that back: same difficulty as before, measured in simulated races.
+// cup: by engine class. quick: Quick Play and online rooms, by Easy, Normal and Hard.
+const PACE={cup:[.973,.954,.949],quick:[.813,.857,.876]};
+const tierOf=()=>cup?cls:level<.95?0:level>1.04?2:1,skill=()=>RIVALS[tierOf()];
+const PLAIN={pace:1,corner:1,line:0,delay:1,slide:1};
+// everyone drives a little differently: racers with better handling drift more
+const newProf=(r,slow)=>({pace:1-slow,corner:.85+rnd()*.3,line:rnd()*2-1,delay:.85+rnd()*.35});
+const flair=r=>.85+.075*(r.handling||3);
+// is this a good moment for the item in hand?
+function goodTime(r){if(r.dull)return true;if(r.stun>0||r.spin>0)return false;const k=r.item,rel=o=>wrap(o.d-r.d+L/2)-L/2,others=field.filter(o=>o!==r&&!done.includes(o)),straight=()=>bend(r.d+8,55*SP)<.012;
+ const danger=shots.some(p=>p.own!==r&&(p.to===r||p.k=='Rocket'&&(q=>q>0&&q<90*SP)(-rel(p))&&abs(p.x-r.x)<3.2));
+ if(k=='Bubble Guard')return danger||others.some(o=>{const q=rel(o);return(q<0&&q>-16*SP||q>0&&q<8*SP)&&(o.item||rnd()<.004)});
+ if(k=='Rocket')return others.some(o=>{const q=rel(o);return q>6&&q<75*SP&&abs(o.x-r.x)<1.9&&!(o.guard>0)});
+ if(k=='Bomb'||k=='Gravity Well')return others.some(o=>{const q=rel(o);return q<-4&&q>-32*SP&&abs(o.x-r.x)<3.6});
+ if(k==SEEK){const o=nextUp(r);return!!o&&!(o.guard>0)&&!(o.stun>0)&&wrap(o.d-r.d)<260*SP}
+ if(k=='Star Scoop')return r.gems<GEMMAX&&GEMS.filter(g=>g.off<=0&&wrap(g.d-r.d)<110*SP).length>=3;
+ if(k=='Ion Rush'||k=='Candy bar')return!boosted(r)&&straight();
+ if(k=='Slipstream')return!boosted(r);
+ return true}
 let cup=null,cupPick=0,flow='quick',settleTo=0;
 // ----- gentle catch-up, from the kit: only while you lead, only second and third, only on clear straights -----
 function assist(s,C,dt,secs,frac,myPlace,place,lead,gap,ok){
@@ -3435,8 +3456,8 @@ function tactic(r,C,P){const open=isOpen(r.d+30)||isOpen(r.d),lim=open?7:9.8,p=r
   if(p.k===o&&q>-4&&q<20*SP&&abs(dx)<5.4)return{k:o,side:p.side,x:clamp(o.x+p.side*4.7,-lim,lim)};
   if(q>2&&q<16*SP&&abs(dx)<3&&(o.sp<r.sp-1||q<6)){// pass on the side with more room, away from anyone already there
    const room=s=>(s*o.x+4.7>lim?-9:0)+(s*dx<0?1.5:0)-field.filter(n=>n!==r&&n!==o&&abs(wrap(n.d-r.d+L/2)-L/2)<14&&abs(n.x-o.x-s*4.7)<3).length*4;const side=room(1)>=room(-1)?1:-1;return{k:o,side,x:clamp(o.x+side*4.7,-lim,lim)}}}
- let best=null,bs=1e9;const seek=(list,boost)=>{for(const o of list){if(!boost&&o.off>.5)continue;const g=wrap(o.d-r.d);if(g>5&&g<72*SP&&abs(o.x-r.x)<g*.24+2){const s=g+abs(o.x-r.x)*2-(boost?18:0);if(s<bs){bs=s;best=o;best.lure=boost?C.pad:C.crate}}}};
- seek(PADS,1);seek(RINGS,1);if(!r.item)seek(crates,0);
+ let best=null,bs=1e9;const seek=(list,boost,lure=0,far=0)=>{for(const o of list){if(!boost&&o.off>.5)continue;const g=wrap(o.d-r.d);if(g>5&&g<72*SP&&abs(o.x-r.x)<g*.24+2){const s=g+far+abs(o.x-r.x)*2-(boost?18:0);if(s<bs){bs=s;best=o;best.lure=lure||(boost?C.pad:C.crate)}}}};
+ seek(PADS,1);seek(RINGS,1);if(!r.item)seek(crates,0);if(r.gems<GEMMAX)seek(GEMS,0,C.gem,26);
  if(best){const row=Math.round(best.d/9);if(r.goal!==row){r.goal=row;r.goes=rnd()<best.lure}if(r.goes)return{k:best,x:clamp(best.x+P.line*.6,-lim,lim)}}
  const k=frame(r.d+C.look*.45*SP).k;
  if(abs(k)>.007){const s=Math.sign(k),key='b'+s;if(r.bendKey!==key){r.bendKey=key;r.wide=rnd()<C.miss}return{k:key,x:clamp(s*(r.wide?-4.5:min(C.line,abs(k)*560))+P.line,-lim,lim)}}
@@ -3444,17 +3465,24 @@ function tactic(r,C,P){const open=isOpen(r.d+30)||isOpen(r.d),lim=open?7:9.8,p=r
 // medals and relics speed up rivals by the same rules as you: each once a lap, a longer boost for every third and for the full set
 function rivalMedals(r){if(COURSE.theme<4||COURSE.theme>5)return;const lap=lapOf(r),m=r.medals&&r.medals.lap===lap?r.medals:r.medals={lap,got:new Set()};for(const h of HEARTS)if(!m.got.has(h)&&abs(ahead(h,r))<1.65*U+.6&&abs(r.x-h.x)<2.35*U){m.got.add(h);const n=m.got.size;r.turbo=max(r.turbo,n==HEARTS.length?3:n%3?1.15:2.5);r.kick=max(1.3,r.kick);r.sq=1}}
 // one rival, one step: steering target and road speed. Same top speed, throttle, hills, gems and boosts as you.
-function rival(r,dt,top,acc){const C=RIVALS[cls],P=cup.prof[r.i],n=tactic(r,C,P);
+function rival(r,dt,top,acc,ahead0=0){const C=skill(),P=(cup?cup.prof[r.i]:r.prof)||PLAIN,n=tactic(r,C,P);
  if(n.k===r.plan.k){r.plan=n;r.next=n.k}else{if(r.next!==n.k){r.next=n.k;r.think=C.delay*P.delay}r.think-=dt;if(r.think<=0)r.plan=n}
  r.tx=r.plan.x;for(const o of field)if(o!==r&&abs(wrap(o.d-r.d+L/2)-L/2)<4.6){const dx=r.x-o.x;if(abs(dx)<3.5)r.tx+=(dx>=0?1:-1)*(3.5-abs(dx))*1.3}
- const full=top*(1+r.gems*GEMUP),tight=bend(r.d,C.look*SP),base=full*C.pace*P.pace*(1-clamp(frame(r.d).f[1],-.22,.22)*.45)*(1-C.bend*P.corner*sm(.006,.030,tight));
+ const full=top*(1+r.gems*GEMUP),tight=bend(r.d,C.look*SP),base=full*C.pace*P.pace*PACE[cup?'cup':'quick'][tierOf()]*(1-clamp(frame(r.d).f[1],-.22,.22)*.45)*(1-C.bend*P.corner*sm(.006,.030,tight));
  if(r.stun<=0&&r.spin<=0)rivalMedals(r);
- const REF=55*SP,o=cup.place||[],a=me,second=o.find(q=>q!==me),clear=tight<.010&&r.v>base*.97&&!boosted(r)&&r.stun<=0&&r.spin<=0&&r.slow<=0&&r.hy<.5&&!done.includes(a)&&!done.includes(r);
- const extra=assist(r.as,C,dt,t,clamp(me.d/(CFG.laps*L),0,1),o.indexOf(me)+1,o.indexOf(r)+1,second?(me.d-second.d)/REF:0,(me.d-r.d)/REF,clear),goal=base*(1+extra);r.extra=extra;
+ const REF=55*SP,o=cup?.place||[],a=me,second=o.find(q=>q!==me),clear=tight<.010&&r.v>base*.97&&!boosted(r)&&r.stun<=0&&r.spin<=0&&r.slow<=0&&r.hy<.5&&!done.includes(a)&&!done.includes(r);
+ const extra=!cup?0:assist(r.as,C,dt,t,clamp(me.d/(CFG.laps*L),0,1),o.indexOf(me)+1,o.indexOf(r)+1,second?(me.d-second.d)/REF:0,(me.d-r.d)/REF,clear),/* outside a cup they ease off when far ahead of you and push when far behind, as they always have */band=cup?0:max(-4,min(7,(ahead0-r.d)/SP*.04))/55,goal=base*(1+extra+band);r.extra=extra;
  r.v=r.v<goal?min(goal,r.v+acc*(.42+1.25*max(0,1-r.v/full))*dt):max(goal,r.v-26*SP*dt);
  // drifting: held through a bend, paid out as a boost on the way out, exactly like yours
- const k=frame(r.d).k;if(r.stun>0||r.spin>0)r.bd=r.ch=0;else if(r.bd){r.ch+=dt*sqrt(SP);if(k*r.bd<.007){const g=r.ch>=DRIFT[2]?3:r.ch>=DRIFT[1]?2:r.ch>=DRIFT[0]?1:0;if(g){r.turbo=max(r.turbo,[0,1,1.8,2.5][min(g,C.tier)]);r.kick=1+18/55;r.sq=1}r.bd=r.ch=0}}
- else if(abs(k)>.011&&r.hy<.1&&r.v>30*SP){const key=Math.sign(k);if(r.slideKey!==key){r.slideKey=key;r.slides=rnd()<C.slide}if(r.slides)r.bd=key}else if(abs(k)<.006)r.slideKey=null;
+ // drifting: a hop into the bend, held right through it, paid out as a boost on the way out, exactly like yours
+ const k=frame(r.d).k,soon=frame(r.d+9*SP).k;r.in=r.bd?r.bd*.55:0;
+ if(r.stun>0||r.spin>0||r.slip>0)r.bd=r.ch=0;
+ else if(r.bd){r.ch+=dt*sqrt(SP);const full=r.ch>=DRIFT[C.tier-1]+.12,over=k*r.bd<.0055&&soon*r.bd<.0055&&!(r.ch>.45&&r.ch<DRIFT[0]+.03&&abs(r.x)<7.5);/* let go when the bend ends, or early to cash in and start again in a long one */
+  if(over||full&&r.ch>r.cash){const n=min(C.tier,r.ch>=DRIFT[2]?3:r.ch>=DRIFT[1]?2:r.ch>=DRIFT[0]?1:0);if(n){r.turbo=max(r.turbo,[0,1,1.8,2.5][n]);r.kick=1+18/55;r.sq=1;r.pitchV-=2.2;sfx('boost',{at:r,v:.6+n*.1,r:1.12-n*.07});driftOut(r,n)}r.bd=r.ch=0;r.rest=t+(over?.25:.9)}}
+ else if(abs(k)>.0085&&soon*k>0&&frame(r.d+r.v*.62/sqrt(SP)).k*k>0&&abs(frame(r.d+r.v*.62/sqrt(SP)).k)>.0045&&r.hy<.1&&r.v>30*SP&&t>(r.rest||0)){const key=Math.sign(k);if(r.slideKey!==key){r.slideKey=key;r.slides=rnd()<C.slide*flair(r)}if(r.slides){r.bd=key;r.ch=0;r.cash=DRIFT[C.tier-1]+rnd()*1.4;r.vy=max(r.vy,4.2);r.hy=max(r.hy,.02);r.rollV-=key*1.6;sfx('hop',{at:r})}}
+ else if(abs(k)<.005&&abs(soon)<.005)r.slideKey=null;
+ // tricks: one chance per jump
+ if(r.launch&&r.hy>.8&&r.trick<=0&&r.jumpT!==r.triedT){r.triedT=r.jumpT;if(rnd()<C.trick){r.trick=1;r.tdir=rnd()<.5?-1:1;sfx('trick',{at:r})}}
  return r.v}
 // ----- the cup itself -----
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rnd()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -3528,7 +3556,7 @@ const near=(a,b,n)=>{const g=wrap(a-b);return g<n||g>L-n},wpos=(r,h=0)=>spot(r.d
 const FRESH={psi:0,w:0,vx:0,pvx:0,pv:0,in:0,was:0,kb:1,draft:0,slick:0,lat:0,lon:0,gy:0,ga:0,airT:0,launch:0,trick:0,tdir:1,done:0,sus:0,susV:0,rollV:0,pitchV:0,yawV:0,sl:0,slV:0,bump:0,jumpT:-9,jg:0,ramp:0,rev:0,nod:0,nodV:0,tum:0,pk:0};racers.forEach(r=>Object.assign(r,FRESH,{yaw:0,roll:0,pitch:0,sq:0,hy:0,vy:0,v:0,sp:0,x:0}));
 // Quick Play races eight karts, like Grand Prix: you and seven others, drawn fresh each race. The map's own racer is always one of them
 const QUICK=8;function rivals7(){const h=racers.find(r=>r!==me&&r.n==({2:'Roxxi',3:'Jett'}[trackPick]||HOME[trackPick])),pool=racers.filter(r=>r!==me&&r!==h);for(let i=pool.length-1;i>0;i--){const j=rnd()*(i+1)|0;[pool[i],pool[j]]=[pool[j],pool[i]]}if(h)pool.splice(rnd()*(QUICK-1)|0,0,h);return pool.slice(0,QUICK-1)}
-function grid(){camS=camR=camH=camB=0;const o=online()?NET.order.map(i=>racers[i]):cup?cup.start.map(i=>racers[i]):rivals7();if(!online()&&!cup)o.splice(3,0,me);field=mode!='race'?[me]:o;/* everyone gets their starting values, also those sitting this race out: menus still draw them */[...new Set([...o,...racers])].forEach((r,i)=>Object.assign(r,{d:mode=='race'?(CFG.grid[i%12].s-1)*L:0,x:mode=='race'?CFG.grid[i%12].rightM*U:0,tx:CFG.grid[i%12].rightM*U,gate:0,hzHit:null,hzSeen:null,dodge:0,spinT:1.3,ion:0,slip:0,fI:0,fS:0,guard:0,scoop:0,slow:0,sf:1,fin:0,onPad:0,onPadNow:0,kick:1.3,rt:2+i*.4,v:0,sp:0,turbo:0,pad:0,stun:0,spin:0,candy:0,item:null,wait:0,gems:0,yaw:0,roll:0,pitch:0,sq:0,hy:0,vy:0,ws:0,st:0,time:0,dy:0,net:null,wet:null,...FRESH,...fresh()}));if(cup)cup.place=rank();
+function grid(){camS=camR=camH=camB=0;const o=online()?NET.order.map(i=>racers[i]):cup?cup.start.map(i=>racers[i]):rivals7();if(!online()&&!cup)o.splice(3,0,me);field=mode!='race'?[me]:o;/* everyone gets their starting values, also those sitting this race out: menus still draw them */[...new Set([...o,...racers])].forEach((r,i)=>Object.assign(r,{prof:newProf(r,rnd()*.032),slideKey:null,rest:0,triedT:-1,dull:false,d:mode=='race'?(CFG.grid[i%12].s-1)*L:0,x:mode=='race'?CFG.grid[i%12].rightM*U:0,tx:CFG.grid[i%12].rightM*U,gate:0,hzHit:null,hzSeen:null,dodge:0,spinT:1.3,ion:0,slip:0,fI:0,fS:0,guard:0,scoop:0,slow:0,sf:1,fin:0,onPad:0,onPadNow:0,kick:1.3,rt:2+i*.4,v:0,sp:0,turbo:0,pad:0,stun:0,spin:0,candy:0,item:null,wait:0,gems:0,yaw:0,roll:0,pitch:0,sq:0,hy:0,vy:0,ws:0,st:0,time:0,dy:0,net:null,wet:null,...FRESH,...fresh()}));if(cup)cup.place=rank();
  tauntReset();loose=[];for(const r of racers)r.spilt=-9;t=0;snakeAt=-99;impacts=0;flash=0;HAZ.forEach(h=>{h.up=h.off=0});done=[];dir=charge=fall=fin=shake=0;parts=[];skidClear();gasAt=-1;shots=[];drops=[];hearts=0;HEARTS.forEach(h=>h.got=-9);crates.forEach(b=>b.off=0);GEMS.forEach(b=>b.off=0);camX=me.x;say('')}
 function say(x,big,sec){if(quiet)return;const e=$('msg');e.textContent=x;e.className='d'+(big?' big':'');if(x){void e.offsetWidth;e.classList.add('pop')}clearTimeout(say.t);if(sec)say.t=setTimeout(()=>e.textContent='',sec*1e3)}
 // sound
@@ -3599,7 +3627,7 @@ const SECOND={'Ion Rush':24,'Bubble Guard':22,'Seeker Rocket':15,'Star Scoop':14
 function draw1(r){const p=rank().indexOf(r)+1;if((cup||!classic)&&p>=SNAKE.from&&t-snakeAt>=SNAKE.wait&&rnd()<SNAKE.share){snakeAt=t;return'Snake'}if(classic&&!cup){const q=p==1?CLASSIC.slice(0,3):CLASSIC;return q[rnd()*q.length|0]}const w=CFG.weightsByRank[p<3?'1-2':p<5?'3-4':'5-6'].map((v,i)=>p==1?FIRST[POOL[i]]||0:p==2?SECOND[POOL[i]]||0:v);/* nobody is ahead of 1st place, so they never draw the Seeker */let n=rnd()*w.reduce((a,b)=>a+b);for(let i=0;i<w.length;i++)if((n-=w[i])<0)return POOL[i];return POOL[0]}
 const overPad=(r,p)=>near(r.d,p.d,3.5*U+2)&&abs(r.x-p.x)<2.5*U+1.5;
 function items(dt){
- for(const b of crates){b.off-=dt;if(b.off<=0)for(const r of field)if(!r.item&&near(r.d,b.d,2.2)&&abs(r.x-b.x)<2.6&&!(r===me&&fall)){b.off=2.5;burst(spot(b.d,b.x,1.9),[rgb(0x4fe9ff),rgb(0xb58bff),rgb(0xffc531),rgb(0xff8fe0)],r===me?40:18,13,{s:.42});sfx('smash',{at:r});if(!r.item&&own(r)){r.item=draw1(r);r.wait=1+rnd()*4;if(r===me)sfx('got',{wait:.12})}break}}
+ for(const b of crates){b.off-=dt;if(b.off<=0)for(const r of field)if(!r.item&&near(r.d,b.d,2.2)&&abs(r.x-b.x)<2.6&&!(r===me&&fall)){b.off=2.5;burst(spot(b.d,b.x,1.9),[rgb(0x4fe9ff),rgb(0xb58bff),rgb(0xffc531),rgb(0xff8fe0)],r===me?40:18,13,{s:.42});sfx('smash',{at:r});if(!r.item&&own(r)){r.item=draw1(r);r.wait=.6+rnd()*1.4;r.dull=rnd()<skill(r).dull;if(r===me)sfx('got',{wait:.12})}break}}
  for(const r of field)if(r.scoop>0){r.scoop-=dt;if(r.scoop<=0&&r===me)sfx('magoff');for(const b of GEMS)if(b.off<=0&&near(r.d,b.d,12*U)){const a=spot(b.d,b.x,1.5),z=wpos(r,1.2);b.off=4;r.gems=min(10,r.gems+1);for(let i=0,go=frame(r.d).f.map(x=>x*r.sp);i<14;i++)spark(lerp3(a,z,i/20),add(add(z,a,-1).map(x=>x*2.6),go),.06,i%3?0xffc531:0xff6dc8,.36,{k:1,st:.03});if(r===me)sfx('gem',{r:.84+r.gems*.05,vary:0})}}
  looseStep(dt);
  for(const b of GEMS){b.off-=dt;if(b.off<=0)for(const r of field)if(near(r.d,b.d,2)&&abs(r.x-b.x)<2&&!(r===me&&fall)){b.off=4;r.gems=min(10,r.gems+1);if(r===me){sfx('gem',{r:.84+r.gems*.05,vary:0});burst(spot(b.d,b.x,1.5),rgb(0xffc531),10,7,{s:.25})}break}}
@@ -3607,7 +3635,7 @@ function items(dt){
    // the timer is held full while any part of the kart is on the pad, so the whole boost plays after leaving it
    if(!r.onPadNow){r.sq=1;r.v=max(r.v,topOf(r));sfx('pad',{at:r});if(r===me){say('Boost!',0,.7);burst(wpos(r,.5),rgb(0xffc531),26,11)}}r.pad=max(r.pad,1.1);r.onPad=1}r.onPadNow=on}
   for(const{d,x}of RINGS)if(near(r.d,d,1.8)&&abs(r.x-x)<3.7*U&&r.pad<1.2&&!r.stun){r.pad=1.7;r.onPad=0;r.sq=1;sfx('ring',{at:r});if(r===me){const f=frame(d);for(let i=0;i<30;i++){const a=i/30*6.28;spark(add(add(spot(d,x,5),f.r,cos(a)*6),f.u,sin(a)*6),add(f.r.map(x=>x*cos(a)*6),f.f,30),.5,0x4fe9ff,.7,{drag:1})}}}
-  if((r!==me||watching())&&r!==NET?.self&&r.item&&own(r)){r.wait-=dt;if(r.wait<=0)use(r)}}
+  if((r!==me||watching())&&r!==NET?.self&&r.item&&own(r)){r.wait-=dt;if(r.wait<=0&&(r.wait<-skill(r).hold||goodTime(r)))use(r)}}
  drops=drops.filter(p=>{p.life-=dt;p.age+=dt;if(rnd()<dt*30){const a=rnd()*6.28;spark(add(spot(p.d,p.x,.3),[cos(a)*2.6,0,sin(a)*2.6]),[-cos(a)*3,1.5,-sin(a)*3],.25,0xa56bff,.7)}const o=field.find(o=>(o!==p.own||p.age>1.5)&&!(o===me&&fall)&&near(o.d,p.d,2.4)&&abs(o.x-p.x)<3.2);if(o){slow(o,.25,1.2,'gravity well');return false}return p.life>0});
  const boom=[];shots=shots.filter(p=>{p.life-=dt;p.age+=dt;let gone=p.life<=0;
   if(p.k=='Rocket'){const s=130*SP*dt;p.d+=s;spark(spot(p.d-1.6,p.x,1.4),[0,1,0],.9,0xff8a3a,.45,{grow:2});const o=own(p.own)&&field.find(o=>o!==p.own&&!(o===me&&fall)&&near(o.d,p.d,s/2+2)&&abs(o.x-p.x)<2.5);if(o){hit(o,3,'Rocket',p.own);gone=true;if(!own(o))NET.struck(o,p)}}
@@ -3643,12 +3671,14 @@ const DRIFT=[1,2,3.2],TIER=[0x1e90ff,0xffb400,0xff5a10,0xc04dff];
 const airLeft=r=>{const q=inGap(r.d);if(q)return(1-q)*(COURSE.c.gap[1]-COURSE.c.gap[0])*L/max(r.sp,25);const G=r.jg||GRAV+clamp(r.ga*.4,-GRAV*.4,40);return(r.vy+sqrt(max(0,r.vy*r.vy+2*G*max(0,r.hy))))/G};
 const canTrick=r=>r.trick<=0&&!r.done&&r.stun<=0&&r.hy>0&&(r.launch>0||r.hy>.8)&&airLeft(r)>.56;
 // player steering, throttle and drift; c = {steer, gas, brake, drift, top, acc}
+// the burst of grit and smoke when a drift boost kicks in
+function driftOut(r,n){r.flV=(r.flV||0);if(quiet||r!==me&&!near(r.d,me.d,140)){r.flV+=9;return}const q=r===me?1:.5;const f=frame(r.d),G=flat3(f);for(let i=0;i<(30+n*22)*q;i++){const a=rnd()*6.28,s=6+rnd()*12;grit(wpos({d:r.d-1.6,x:r.x+(rnd()-.5)*2.4},.4),add(f.f.map(x=>x*r.sp*(.3+rnd()*.5)),[cos(a)*s,2+rnd()*9,sin(a)*s]),.04+rnd()*.03,rnd()<.3?0xffe2a8:TIER[n],.3+rnd()*.5,G)}for(let i=0;i<(8+n*3)*q;i++)puff(wpos({d:r.d-1.8,x:r.x+(rnd()-.5)*3},.4),add(f.f.map(x=>x*r.sp*.45),[rnd()*8-4,1+rnd()*2,rnd()*8-4]),.6,[.78,.77,.80],.8+rnd()*.5,G,{glow:rgb(TIER[n]).map(v=>v*v*1.1)});r.flV=(r.flV||0)+9}
 function drive(r,dt,c){const g=gripOf(r),f=frame(r.d),air=r.hy>.35,sp=min(1,abs(r.v)/14)*(r.v<0?-1:1);r.in+=(c.steer-r.in)*min(1,dt*(padX&&r===me?22:c.steer?8:12));
  const pressed=c.drift&&!r.was;r.was=c.drift;
  if(pressed&&r.trick<=0&&(air&&r.hy>.8||r.launch&&r.hy>0)){r.trick=1;r.tdir=Math.sign(c.steer)||1;sfx('trick',{at:r})}
  const sliding=c.drift&&!c.brake&&r.v>20;
  if(sliding){if(!dir&&abs(c.steer)>.25&&!air){dir=Math.sign(c.steer);r.vy=max(r.vy,4.2);r.hy=max(r.hy,.02);r.rollV-=dir*1.6;sfx('hop',{at:r})}if(dir&&!air)charge+=dt*sqrt(SP)*(c.steer*dir>.4?1.12:.95)}
- else{if(charge>=DRIFT[0]&&!c.brake){const n=charge>=DRIFT[2]?3:charge>=DRIFT[1]?2:1;r.turbo=max(r.turbo,[0,1,1.8,2.5][n]);r.kick=1+18/55;r.sq=1;r.pitchV-=2.2;sfx('boost',{v:.7+n*.13,r:1.12-n*.07});{const f=frame(r.d),G=flat3(f);for(let i=0;i<30+n*22;i++){const a=rnd()*6.28,s=6+rnd()*12;grit(wpos({d:r.d-1.6,x:r.x+(rnd()-.5)*2.4},.4),add(f.f.map(x=>x*r.sp*(.3+rnd()*.5)),[cos(a)*s,2+rnd()*9,sin(a)*s]),.04+rnd()*.03,rnd()<.3?0xffe2a8:TIER[n],.3+rnd()*.5,G)}for(let i=0;i<8+n*3;i++)puff(wpos({d:r.d-1.8,x:r.x+(rnd()-.5)*3},.4),add(f.f.map(x=>x*r.sp*.45),[rnd()*8-4,1+rnd()*2,rnd()*8-4]),.6,[.78,.77,.80],.8+rnd()*.5,G,{glow:rgb(TIER[n]).map(v=>v*v*1.1)});r.flV=(r.flV||0)+9}if(n==3)say('Ultra drift!',0,.7)}dir=charge=0}
+ else{if(charge>=DRIFT[0]&&!c.brake){const n=charge>=DRIFT[2]?3:charge>=DRIFT[1]?2:1;r.turbo=max(r.turbo,[0,1,1.8,2.5][n]);r.kick=1+18/55;r.sq=1;r.pitchV-=2.2;sfx('boost',{v:.7+n*.13,r:1.12-n*.07});driftOut(r,n);if(n==3)say('Ultra drift!',0,.7)}dir=charge=0}
  // throttle: strong off the line, easing off near top speed; hills matter
  const top=c.top*(1-clamp(f.f[1],-.22,.22)*.45);
  if(c.brake)r.v=r.v>0?max(0,r.v-62*SP*dt):max(-13,r.v-14*dt);else if(c.gas||sliding){if(r.v<0)r.v+=60*dt;else if(r.v<top)r.v=min(top,r.v+c.acc*(.42+1.25*(1-r.v/top))*dt);else r.v-=(r.v-top)*min(1,dt*1.6)}else r.v-=Math.sign(r.v)*min(abs(r.v),(9*SP+abs(r.v)*.09)*dt);
@@ -3708,10 +3738,8 @@ function step(dt){t+=dt;if(watching()){const s=me.net,q=s&&!own(me)?s.dr:0;dir=M
  const lead=online()?NET.lead():me.d;if(cup)cup.place=rank();
  field.forEach((r,i)=>{if(!own(r)){netKart(r,dt);return}const mine=r===me&&!watching(),auto=!mine||fin||r.slip>0,top=topOf(r),acc=accOf(r);let v,steer=0;r.time+=dt;drafting(r,dt);
   if(!auto){steer=steering();if(r.stun<=0&&!fall)drive(r,dt,{steer,gas:held.g,brake:held.s2,drift:held.dr,top:top*(1+r.gems*GEMUP),acc});else dir=charge=0;v=r.v}
-  else{if(cup&&!mine)v=rival(r,dt,top,acc);else{v=mine?(fin?46*SP:max(r.v,top)):SP*(level*(49+(r.speed-3)*.6)+sin(t*.4+i*2)*5+max(-4,min(7,(lead-r.d)/SP*.04))+r.gems*GEMUP*49);v*=1-clamp(frame(r.d).f[1],-.22,.22)*.3;v=v>r.v?min(v,r.v+(acc+2*SP)*dt):max(v,r.v-26*SP*dt);r.v=v;
-   r.rt-=dt;if(r.slip>0){r.tx=0;r.rt=.5}else if(r.rt<=0){r.rt=1.2+rnd()*2;r.tx=(rnd()*2-1)*(isOpen(r.d+60)?7:10)-clamp(frame(r.d+50).k*-160,-3,3)}{const h=nextHaz(r,96*SP);if(h){if(r.hzSeen!==h){r.hzSeen=h;r.dodge=mine||r.slip>0||rnd()<.8+.12*level}if(r.dodge){r.tx=h.side*5.1*U;r.rt=.3}}else r.hzSeen=null}
-   // rivals ease round slower karts instead of driving through them
-   if(!mine)for(const o of field)if(o!==r){const q=wrap(o.d-r.d);if(q>2&&q<15*SP&&abs(o.x-r.x)<2.8&&o.sp<r.sp-1&&!r.dodge){r.tx=clamp(o.x+(r.x>=o.x?4.2:-4.2),-10,10);r.rt=max(r.rt,.4)}}}
+  else{if(!mine)v=rival(r,dt,top,acc,lead);else{v=fin?46*SP:max(r.v,top);v*=1-clamp(frame(r.d).f[1],-.22,.22)*.3;v=v>r.v?min(v,r.v+(acc+2*SP)*dt):max(v,r.v-26*SP*dt);r.v=v;
+   r.rt-=dt;if(r.slip>0){r.tx=0;r.rt=.5}else if(r.rt<=0){r.rt=1.2+rnd()*2;r.tx=(rnd()*2-1)*(isOpen(r.d+60)?7:10)-clamp(frame(r.d+50).k*-160,-3,3)}{const h=nextHaz(r,96*SP);if(h){if(r.hzSeen!==h){r.hzSeen=h;r.dodge=1}if(r.dodge){r.tx=h.side*5.1*U;r.rt=.3}}else r.hzSeen=null}}
    forkSide(r);const want=clamp((r.tx-r.x)*1.9*sqrt(SP),-12*sqrt(SP),12*sqrt(SP));if(r.stun<=0)r.vx+=(want-r.vx)*min(1,dt*(r.slick>0?2.2:inIce(wrap(r.d)/L)?4.2:6));r.slick=max(0,r.slick-dt);r.psi+=(clamp(r.vx/max(20,r.v),-.4,.4)-r.psi)*min(1,dt*9);steer=clamp(want/12+frame(r.d+8).k*14,-1,1)}
   v*=boostOf(r,dt);
   if(r.stun>0){r.stun=max(0,r.stun-dt);r.v*=Math.exp(-dt*6);if(r.v<1)r.v=0;v=r.v;r.vx*=Math.exp(-dt*4);r.w=0;r.kb=1}
@@ -3735,7 +3763,7 @@ const collapse=()=>{if(COURSE.theme!=20||mode!='race'||flight)return null;let lo
 // a friend's kart: follow the last report, carried forward by its age so it appears where it is now
 function netKart(r,dt){const s=r.net;r.time+=dt;r.turbo=r.pad=r.ion=r.slip=r.candy=r.guard=r.slow=0;r.kb=1;if(!s){anim(r,dt,0,0);return}
  const age=clamp((performance.now()-s.at)/1e3,0,.7),to=s.d+s.sp*age,f=s.fl;r.d+=s.sp*dt;const e=to-r.d;r.d=abs(e)>50?to:r.d+e*min(1,dt*7);const x=clamp(s.x+s.vx*min(age,.32),-HW,HW);r.x+=s.vx*dt*(age<.32?1:0);r.x=abs(x-r.x)>9?x:r.x+(x-r.x)*min(1,dt*13);
- r.vx=s.vx;r.v=s.sp;r.sp+=(s.sp-r.sp)*min(1,dt*9);r.psi+=(s.psi-r.psi)*min(1,dt*10);r.hy+=(s.hy-r.hy)*min(1,dt*14);if(abs(r.hy)<.02)r.hy=0;r.vy=0;r.in=s.st;r.lat+=(frame(r.d).k*s.sp*s.sp/SP/SP*.012-r.lat)*min(1,dt*8);r.ch=max(0,abs(s.dr)-1);
+ r.vx=s.vx;r.v=s.sp;r.sp+=(s.sp-r.sp)*min(1,dt*9);r.psi+=(s.psi-r.psi)*min(1,dt*10);r.hy+=(s.hy-r.hy)*min(1,dt*14);if(abs(r.hy)<.02)r.hy=0;r.vy=0;r.in=s.st;r.lat+=(frame(r.d).k*s.sp*s.sp/SP/SP*.012-r.lat)*min(1,dt*8);{const was=r.bd,n=r.ch>=DRIFT[2]?3:r.ch>=DRIFT[1]?2:r.ch>=DRIFT[0]?1:0;r.bd=Math.sign(s.dr);/* a friend's drift shows its marks, flames and burst here too */if(was&&!r.bd&&n&&f&1)driftOut(r,n)}r.ch=max(0,abs(s.dr)-1);
  if(f&1)r.turbo=.2;if(f&2)r.candy=.2;if(f&4)r.guard=2;if(f&128)r.slow=.2;r.item=f&16?r.item||'?':null;if(f&512&&!(r.nf&512))snakeAt=max(snakeAt,t);const st=f&8;if(st&&!(r.nf&8)){r.spin=1;r.spinT=1.3}if(f&256&&!(r.nf&256)){r.spin=1;r.spinT=.85}if((st&&!(r.nf&8)||f&256&&!(r.nf&256)&&!(r.nf&8))&&t-r.spilt>1.5)spill(r);r.stun=st?.2:0;if(f&32&&!(r.nf&32)){r.trick=1;r.tdir=s.st<0?-1:1}r.nf=f;
  anim(r,dt,s.st,Math.sign(s.dr));while(r.gate<CFG.laps*GATES.length&&r.d>=((r.gate/GATES.length|0)+GATES[r.gate%GATES.length])*L)r.gate++}
 // Test Drive: automatic throttle, steering help, no rivals, falls or inventory
@@ -4372,7 +4400,7 @@ NET={garage:()=>state=='room'&&room?.phase=='pick',on:false,racing:false,watch:f
  finished(r){play({t:'fin',i:r.i,time:round(r.fin,1000)});order()},
  pump(){const n=performance.now();if(NET.garage())buildStep(room.set.map,n+5);// the track is made while people choose
 if(ws&&ws.readyState==1&&n-lastPing>(pings<12?220:2000)){lastPing=n;pings++;send({t:'p',c:n})}
-  if(!live()||state=='count'||n-lastSend<SEND)return;lastSend=n;const k=[];for(const r of field)if(own(r)){const m=r===me&&!NET.watch,b=boosted(r)&&!r.stun;k.push([r.i,round(r.d),round(r.x),round(r.sp),round(r.vx,10),round(r.psi),round(r.hy),round(m?r.in:r.st,10),m&&dir?dir*(1+round(min(charge,3.3),10)):0,(b?1:0)|(r.candy>0?2:0)|(r.guard>0?4:0)|(r.stun>0?8:0)|(r.item?16:0)|(r.trick>0?32:0)|(m&&fall?64:0)|(r.slow>0?128:0)|(r.spin>0&&r.stun<=0?256:0)|(r.item=='Snake'?512:0)])}if(k.length)send({t:'s',w:round(rtt/2,1),k})},
+  if(!live()||state=='count'||n-lastSend<SEND)return;lastSend=n;const k=[];for(const r of field)if(own(r)){const m=r===me&&!NET.watch,b=boosted(r)&&!r.stun;k.push([r.i,round(r.d),round(r.x),round(r.sp),round(r.vx,10),round(r.psi),round(r.hy),round(m?r.in:r.st,10),m?dir?dir*(1+round(min(charge,3.3),10)):0:r.bd?r.bd*(1+round(min(r.ch||0,3.3),10)):0,(b?1:0)|(r.candy>0?2:0)|(r.guard>0?4:0)|(r.stun>0?8:0)|(r.item?16:0)|(r.trick>0?32:0)|(m&&fall?64:0)|(r.slow>0?128:0)|(r.spin>0&&r.stun<=0?256:0)|(r.item=='Snake'?512:0)])}if(k.length)send({t:'s',w:round(rtt/2,1),k})},
  results(){if(!NET.on){netUi(false);return}netUi(true)},
  again(){if(NET.lost){if(room&&room.phase=='race'&&amHost())send({t:'lobby'});lobby()}else if(NET.host)send({t:'lobby'})},
  // spectators: move on when the kart on screen finishes, and show the results once every player is home

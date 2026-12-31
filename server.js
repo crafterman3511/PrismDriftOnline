@@ -11,7 +11,9 @@ const FILL = 8;                    // computer racers fill a race up to this man
 const HOME = { 2: 11, 3: 12, 4: 7, 5: 8, 6: 9, 7: 9, 8: 9, 9: 9, 10: 10, 11: 10, 12: 10, 13: 10 }; // each map's own racer, always the first computer racer picked
 const MAX_ROOMS = 400, MAX_CONNECTIONS = 1500, MAX_PER_ADDRESS = 40;
 const TICK_MS = 66;              // how often kart positions are passed on (about 15 a second)
-const SILENT_MS = 12000;         // drop a player we have not heard from
+const SILENT_MS = 20000;         // call the line dead after this long without a word
+const HOLD_MS = 180000;          // keep a dropped player's place this long, so they can slip back in
+const HOLD_ALONE_MS = 900000;    // ...and longer when nobody else is there (sharing the room code from another app)
 const COUNTDOWN_MS = 5200;       // time from pressing Start to "Go!"
 const ITEMS = ['Rocket', 'Bomb', 'Snake', 'Candy bar', 'Ion Rush', 'Bubble Guard', 'Star Scoop', 'Slipstream', 'Gravity Well', 'Seeker Rocket'];
 
@@ -79,7 +81,7 @@ class Client {
   send(o) { this.text(JSON.stringify(o)); }
   get slow() { return this.socket.writableLength > 32768; }
   close(code) { if (!this.open) return; const b = Buffer.alloc(2); b.writeUInt16BE(code); this.write(frame(8, b)); this.socket.end(); this.gone(); setTimeout(() => this.socket.destroy(), 1000).unref(); }
-  gone() { if (!this.open) return; this.open = false; clients.delete(this); leave(this); }
+  gone() { if (!this.open) return; this.open = false; clients.delete(this); drop(this); }
 }
 const clients = new Set();
 server.on('upgrade', (req, socket) => {
@@ -102,21 +104,31 @@ const rooms = new Map(), LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';  // no vowels, so cod
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const cleanName = s => String(typeof s === 'string' ? s : '').normalize('NFKC').replace(/[^\p{L}\p{N} _.\-!]/gu, '').trim().slice(0, 12) || 'Racer';
 function newCode() { for (let i = 0; i < 50; i++) { let c = ''; for (let k = 0; k < 4; k++) c += LETTERS[crypto.randomInt(LETTERS.length)]; if (!rooms.has(c)) return c; } return null; }
+function newRoom(code) { const r = { code, players: new Map(), host: null, owner: null, phase: 'lobby', set: { map: 0, cls: 0, level: 1, classic: false, bots: true }, pids: null, karts: new Map(), fins: new Set(), shots: [] }; rooms.set(code, r); return r; }
 const freeRacer = r => { const used = new Set([...r.players.values()].map(p => p.racer)); for (let i = 0; i < RACERS; i++) if (!used.has(i)) return i; return -1; };
 function tell(r) { // everyone gets the whole room each time it changes
-  const players = [...r.players.values()].map(p => ({ pid: p.pid, name: p.name, racer: p.racer }));
+  const players = [...r.players.values()].map(p => ({ pid: p.pid, name: p.name, racer: p.racer, away: !p.client }));
   const m = { t: 'room', code: r.code, host: r.host, players, set: r.set, phase: r.phase, pids: r.phase === 'race' ? r.pids : null };
-  for (const p of r.players.values()) p.client.send({ ...m, you: p.pid });
+  for (const p of r.players.values()) if (p.client) p.client.send({ ...m, you: p.pid, key: p.key });
 }
-function all(r, m, except) { const s = JSON.stringify(m); for (const p of r.players.values()) if (p.client !== except) p.client.text(s); }
-function enter(c, r, name) {
-  const racer = r.players.size >= SEATS ? -1 : freeRacer(r); if (racer < 0) return c.send({ t: 'err', m: 'That room is full.' });
-  r.players.set(c.pid, { pid: c.pid, name: cleanName(name), racer, client: c }); c.room = r; if (!r.host) r.host = c.pid; tell(r);
+function all(r, m, except) { const s = JSON.stringify(m); for (const p of r.players.values()) if (p.client && p.client !== except) p.client.text(s); }
+const connected = r => [...r.players.values()].filter(p => p.client);
+function enter(c, r, name, like, key) {
+  if (r.players.size >= SEATS) { const gone = [...r.players.values()].filter(p => !p.client).sort((a, b) => a.away - b.away)[0]; if (gone) r.players.delete(gone.pid); }
+  let racer = r.players.size >= SEATS ? -1 : freeRacer(r); if (racer >= 0 && int(like, 0, RACERS - 1) && ![...r.players.values()].some(p => p.racer === like)) racer = like; if (racer < 0) return c.send({ t: 'err', m: 'That room is full.' });
+  r.players.set(c.pid, { pid: c.pid, name: cleanName(name), racer, client: c, away: 0, key: key || crypto.randomBytes(9).toString('hex') }); c.room = r; if (!r.host || !r.players.get(r.host)?.client) r.host = c.pid; tell(r);
+}
+// the line dropped (phone locked, another app opened, a tunnel): keep their place for a while
+function drop(c) {
+  const r = c.room; if (!r) return; const p = r.players.get(c.pid); if (!p || p.client !== c) { c.room = null; return; }
+  c.room = null; p.client = null; p.away = Date.now(); if (r.host === c.pid) { const q = connected(r)[0]; if (q) { r.host = q.pid; r.owner = r.owner || c.pid; } }
+  if (r.pids) for (const i in r.pids) if (r.pids[i] === c.pid) r.pids[i] = null;
+  tell(r);
 }
 function leave(c) {
   const r = c.room; if (!r) return; c.room = null; r.players.delete(c.pid);
   if (!r.players.size) return void rooms.delete(r.code);
-  if (r.host === c.pid) r.host = r.players.keys().next().value;
+  if (r.host === c.pid) { const q = connected(r)[0]; r.host = q ? q.pid : r.players.keys().next().value; }
   // their kart carries on as a computer racer, driven by the host's device
   if (r.pids) for (const i in r.pids) if (r.pids[i] === c.pid) r.pids[i] = null;
   tell(r);
@@ -133,12 +145,29 @@ function handle(c, m) {
       if (m.v !== VERSION) return c.send({ t: 'err', m: 'The game was updated. Please reload the page.' });
       if (m.t === 'create') {
         const code = rooms.size < MAX_ROOMS && newCode(); if (!code) return c.send({ t: 'err', m: 'The server is full right now. Try again soon.' });
-        const room = { code, players: new Map(), host: null, phase: 'lobby', set: { map: 0, cls: 0, level: 1, classic: false, bots: true }, pids: null, karts: new Map(), fins: new Set(), shots: [] };
-        rooms.set(code, room); return enter(c, room, m.name);
+        const room = newRoom(code); return enter(c, room, m.name);
       }
       const room = rooms.get(String(m.code || '').toUpperCase()); // slow down anyone trying codes at random
       if (!room) { c.miss = (c.miss || 0) + 1; if (c.miss > 15) return c.close(1008); return c.send({ t: 'err', m: 'No room with that code. Check it and try again.' }); }
       return enter(c, room, m.name);
+    }
+    // back after a dropped line: take the same seat again. If the server itself restarted, the room is set up again under the same code
+    case 'resume': {
+      if (r) leave(c);
+      if (m.v !== VERSION) return c.send({ t: 'err', old: 1, m: 'The game was updated. Please reload the page.' });
+      const code = String(m.code || '').toUpperCase(), key = typeof m.key === 'string' && /^[0-9a-f]{18}$/.test(m.key) ? m.key : null; if (code.length !== 4 || [...code].some(x => !LETTERS.includes(x)) || !key) return c.send({ t: 'err', gone: 1, m: 'That room has closed.' });
+      let room = rooms.get(code);
+      if (!room) {
+        if (rooms.size >= MAX_ROOMS) return c.send({ t: 'err', gone: 1, m: 'The server is full right now. Try again soon.' });
+        room = newRoom(code); room.reborn = true; const s = m.set || {}, t = room.set; if (int(s.map, 0, MAPS - 1)) t.map = s.map; if (int(s.cls, 0, 2)) t.cls = s.cls; if (int(s.level, 0, 2)) t.level = s.level; if (typeof s.classic === 'boolean') t.classic = s.classic; if (typeof s.bots === 'boolean') t.bots = s.bots;
+      }
+      const p = [...room.players.values()].find(p => p.key === key);
+      if (p) {
+        const old = p.client; if (old && old !== c) { old.room = null; old.close(1000); }
+        c.pid = p.pid; c.room = room; p.client = c; p.away = 0; if (!room.players.get(room.host)?.client) room.host = p.pid;
+        if (room.owner === p.pid && room.phase === 'lobby') { room.host = p.pid; room.owner = null; } return tell(room);
+      }
+      enter(c, room, m.name, m.racer, key); if (room.reborn && m.host === true && c.room === room && room.phase === 'lobby') { room.host = c.pid; room.reborn = false; tell(room); } return;
     }
     case 'leave': return leave(c);
     case 'racer': {
@@ -153,7 +182,7 @@ function handle(c, m) {
     }
     case 'start': {
       if (!host || r.phase !== 'lobby') return;
-      const ps = [...r.players.values()], used = new Set(ps.map(p => p.racer)), order = ps.map(p => p.racer);
+      const ps = connected(r), used = new Set([...r.players.values()].map(p => p.racer)), order = ps.map(p => p.racer);
       for (let i = order.length - 1; i > 0; i--) { const k = crypto.randomInt(i + 1); [order[i], order[k]] = [order[k], order[i]]; }
       // computer racers fill the front of the grid, friends start side by side behind them
       if (r.set.bots && order.length < FILL) {
@@ -166,7 +195,7 @@ function handle(c, m) {
       r.pids = {}; for (const i of order) r.pids[i] = null; for (const p of ps) r.pids[p.racer] = p.pid;
       r.phase = 'race'; r.karts.clear(); r.fins.clear(); r.shots = []; tell(r); return all(r, { t: 'start', go: Date.now() + COUNTDOWN_MS, order });
     }
-    case 'lobby': if (host && r.phase === 'race') { r.phase = 'lobby'; r.pids = null; r.karts.clear(); tell(r); } return;
+    case 'lobby': if (host && r.phase === 'race') { r.phase = 'lobby'; r.pids = null; r.karts.clear(); if (r.owner && r.players.get(r.owner)?.client) { r.host = r.owner; r.owner = null; } tell(r); } return;
     case 's': { // kart positions: [racer, distance, lane, speed, side speed, heading, height, steer, drift, flags]
       if (!r || !Array.isArray(m.k) || m.k.length > RACERS || !num(m.w)) return;
       const now = Date.now(), at = Math.max(now - 700, Math.min(now + 50, Date.now() - Math.max(0, Math.min(700, m.w))));
@@ -193,11 +222,16 @@ setInterval(() => {
   const now = Date.now();
   for (const r of rooms.values()) if (r.phase === 'race' && r.players.size > 1) {
     const list = [...r.karts.values()].filter(k => k.fresh); if (!list.length) continue;
-    for (const p of r.players.values()) { if (p.client.slow) continue; const k = list.filter(k => k.from !== p.client).map(k => '[' + (now - k.at) + ',' + k.s + ']'); if (k.length) p.client.text('{"t":"s","k":[' + k.join() + ']}'); }
+    for (const p of r.players.values()) { if (!p.client || p.client.slow) continue; const k = list.filter(k => k.from !== p.client).map(k => '[' + (now - k.at) + ',' + k.s + ']'); if (k.length) p.client.text('{"t":"s","k":[' + k.join() + ']}'); }
     for (const k of list) k.fresh = false;
   }
 }, TICK_MS);
-setInterval(() => { const now = Date.now(); for (const c of clients) if (now - c.heard > SILENT_MS) c.close(1001); }, 3000);
+setInterval(() => { const now = Date.now(); for (const c of clients) if (now - c.heard > SILENT_MS) c.close(1001);
+  for (const r of [...rooms.values()]) { // places held too long are given up
+    const limit = connected(r).length ? HOLD_MS : HOLD_ALONE_MS; let cut = false; for (const p of [...r.players.values()]) if (!p.client && now - p.away > limit) { r.players.delete(p.pid); if (r.owner === p.pid) r.owner = null; cut = true; }
+    if (!r.players.size) rooms.delete(r.code); else if (cut) { if (!r.players.has(r.host)) r.host = (connected(r)[0] || [...r.players.values()][0]).pid; tell(r); }
+  }
+}, 3000);
 
 server.listen(PORT, () => console.log('Prism Drift is running on port ' + PORT));
 process.on('SIGTERM', () => { for (const c of clients) c.close(1012); server.close(); setTimeout(() => process.exit(0), 1500).unref(); });

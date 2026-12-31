@@ -189,6 +189,7 @@ body:not(.cp) #cpad,.kb #cpad,body.cp #steer{display:none}body.cp:not(.kb) #u{bo
 
 .bub.boo i{width:auto;height:auto;padding:.30em .62em .34em;border-radius:.62em;background:#fff;border:4px solid #3fe6d2;color:#4a1f9c;font:900 42px/1 race,Arial,sans-serif;font-style:normal;letter-spacing:.02em;transform:rotate(-3deg);white-space:nowrap;animation:none;display:block;box-shadow:0 5px 0 #1a0c3a55}
 .bub.boo{--c:#3fe6d2!important}
+#rlist li.away{opacity:.55}#rlist li.away span{color:#ffd46a}#rwait.off{color:#ffd46a}
 
 #tmenu #netbtn{background:#0f87b4;border-color:#a8f1ff}#netbtn svg{height:.85em}
 #online,#room{overflow:auto;padding:max(3vh,calc(12px + env(safe-area-inset-top,0px))) max(4vw,16px,env(safe-area-inset-right,0px)) max(3vh,calc(16px + env(safe-area-inset-bottom,0px))) max(4vw,16px,env(safe-area-inset-left,0px));background:radial-gradient(80% 60% at 70% 0,#3a1c86,transparent),linear-gradient(#150c40,#0b0a28)}
@@ -1622,9 +1623,12 @@ SPOOK.forEach((c,i)=>c.theme=10+i);
 CFG.theme=0;CAL.theme=1;TOP.theme=2;HOL.theme=3;FRO.theme=4;JAG.theme=5;const COURSES=[CFG,CAL,TOP,HOL,FRO,JAG,...CASS,...SPOOK],built=[];
 function activate(k){COURSE=k;({NS,L,F,OPEN,PADS,RINGS,GEMS,crates,GATES,SIGNS,HAZ,HEARTS,RAMPS,mRoad,mUnder,mDeco,mMir,mFar}=k)}
 // Maps are built a few milliseconds at a time between frames. The one being built keeps its own road data while it waits its turn.
+// Only the tracks in use stay in memory: all of them together are far too much for a phone. A dropped one is simply built again when needed.
+const usedAt=[];let useNo=0;const KEEP=matchMedia('(pointer:coarse)').matches?2:5,freeMesh=m=>{if(!m||!m.vb)return;gl.deleteBuffer(m.vb);gl.deleteBuffer(m.ib);gl.deleteVertexArray(m.a);m.vb=null;for(const k in m)if(m[k]&&m[k]!==m&&m[k].vb)freeMesh(m[k])};
+function trim(keep,n){for(;;){const have=built.map((k,i)=>k?i:-1).filter(i=>i>=0);if(have.length<=n)return;const out=have.filter(i=>!keep.includes(i)&&built[i]!==COURSE).sort((a,b)=>(usedAt[a]||0)-(usedAt[b]||0))[0];if(out==null)return;const k=built[out];built[out]=null;if(out&&k.theme!==THEME&&SKIES[k.theme]){gl.deleteTexture(SKIES[k.theme]);SKIES[k.theme]=null}for(const m of[k.mRoad,k.mUnder,k.mFar,k.mDeco,k.mMir].flat())freeMesh(m)}}
 const making=[],roadNow=()=>({NS,L,F,OPEN,PADS,RINGS,GEMS,crates,GATES,SIGNS,HAZ,HEARTS,RAMPS}),roadSet=k=>{({NS,L,F,OPEN,PADS,RINGS,GEMS,crates,GATES,SIGNS,HAZ,HEARTS,RAMPS}=k)};
-function buildStep(i,until){if(built[i])return true;const mine=roadNow(),j=making[i]||(making[i]={g:buildCourse(COURSES[i]),road:null});if(j.road)roadSet(j.road);let r;do r=j.g.next();while(!r.done&&performance.now()<until);if(r.done){built[i]=r.value;making[i]=null}else j.road=roadNow();roadSet(mine);return r.done}
-function useCourse(i){buildStep(i,Infinity);activate(built[i])}
+function buildStep(i,until){if(built[i])return true;if(!making[i])trim([i],KEEP-1);const mine=roadNow(),j=making[i]||(making[i]={g:buildCourse(COURSES[i]),road:null});if(j.road)roadSet(j.road);let r;do r=j.g.next();while(!r.done&&performance.now()<until);if(r.done){built[i]=r.value;usedAt[i]=++useNo;making[i]=null}else j.road=roadNow();roadSet(mine);return r.done}
+function useCourse(i){buildStep(i,Infinity);usedAt[i]=++useNo;activate(built[i]);trim([i,trackPick],KEEP)}
 function prepare(i){buildStep(i,Infinity)}
 // the first map's road is known straight away; its scenery follows during loading
 {const g=buildCourse(CFG);g.next();making[0]={g,road:roadNow()};COURSE={c:CFG,name:CFG.name,theme:0}}
@@ -2402,7 +2406,7 @@ let touched=0;for(const e of['pointerdown','pointermove','keydown'])addEventList
 const fineStep={r:null,g:null};
 function*fineBake(r){const D=FINE[r.look],k=new Build(),b=new Build(),h=new Build();D.kart(k);yield;D.body(b);yield;D.head(h);yield;const o={kartMesh:k.done()};yield;o.body=b.done();o.head=h.done();yield;o.wheel=D.wheelFn?D.wheelFn(1):wheel(D.glow,1);if(D.reelFn)o.reel=D.reelFn();return o}
 function chore(until){let r=racers.find(r=>!r.baked);if(r){void r.lo;return true}
- const want=[trackPick,0,1,4,5,6,7,8,9,10,11,12,13,2,3].find(i=>!built[i]);if(want===trackPick&&state!='title'){buildStep(want,until);return true}
+ const half=making.findIndex(Boolean),want=[trackPick,half].find(i=>i>=0&&!built[i]);if(want===trackPick&&state!='title'){buildStep(want,until);return true}
  if(!fineStep.g){r=me&&!me.hi?me:racers.find(r=>!r.hi);if(r){fineStep.r=r;fineStep.g=fineBake(r)}}
  if(fineStep.g){const q=fineStep.g.next();if(q.done){if(!fineStep.r.hi){fineStep.r.hi=q.value;fineLeft--}fineStep.g=null}return true}
  if(want!=null){buildStep(want,until);return true}r=racers.find(r=>!KITS[r.look+(quality>0?1:0)]);if(r){tauntKit(r);return true}return false}
@@ -2736,7 +2740,7 @@ const MUSIC=(()=>{ const small=matchMedia('(pointer:coarse)').matches,made=new M
  let bus=null,cur=null,want=null,vol=1;
  const M={make,
   get(id){if(!made.has(id)){const p=make(id).then(b=>{return b},e=>{made.delete(id);console.error('music',e);return null});made.set(id,p);// keep only a few in memory
-    const keep=['title','menu','win','end',id,want];for(const k of[...made.keys()])if(!keep.includes(k)&&made.size>6){made.delete(k)}}return made.get(id)},
+    const keep=['title','menu','win','end',id,want];for(const k of[...made.keys()])if(!keep.includes(k)&&made.size>(small?4:6)){made.delete(k)}}return made.get(id)},
   attach(ctx,to){bus=ctx.createGain();bus.gain.value=vol*.62;bus.connect(to)},
   level(v){vol=v;if(bus)bus.gain.setTargetAtTime(v*.62,bus.context.currentTime,.05)},
   // move to a track (or null for silence), fading the old one out
@@ -3743,47 +3747,57 @@ addEventListener('pointerover',e=>{if(e.pointerType!='mouse')return;const b=e.ta
 
 // ---------- online rooms ----------
 {const VERSION=7,SEND=66,LV=[.9,1,1.08],$q=s=>document.querySelector(s),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
-let ws=null,room=null,offset=0,best=1e9,rtt=80,lastPing=0,pings=0,lastSend=0,go=0,wanted=null,saved=null;
+let ws=null,room=null,offset=0,best=1e9,rtt=80,lastPing=0,pings=0,lastSend=0,go=0,wanted=null,saved=null,seat=null,tries=0,again1=0,heardAt=0,hush1=0;
+const live=()=>NET.racing&&!NET.lost,play=o=>{if(!NET.lost)send(o)},amHost=()=>!!room&&room.host==room.you;
 const send=o=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))},serverNow=()=>performance.now()+offset,round=(v,k=100)=>Math.round(v*k)/k;
 const nameOf=pid=>room?.players.find(p=>p.pid==pid)?.name;
 NET={on:false,racing:false,host:false,order:[],toGo:()=>go-serverNow(),
  // computer racers pace themselves off the average position of the people
  lead(){const h=field.filter(r=>r===me||r.pid);return h.reduce((a,r)=>a+r.d,0)/max(1,h.length)},
  label(r){const n=r===me?nameOf(room?.you):r.pname,e=el('i');e.textContent=n?n+' · '+r.n+(r===me?' (you)':''):r.n;return e.innerHTML},
- emote(r,e){if(NET.racing)send({t:'emo',i:r.i,e})},
- used(r,k,to){send({t:'use',i:r.i,k,x:round(r.x),to})},
+ emote(r,e){if(NET.racing)play({t:'emo',i:r.i,e})},
+ used(r,k,to){play({t:'use',i:r.i,k,x:round(r.x),to})},
  // online, straight shots are judged by whoever fired them: what the shooter sees hit is a hit
- struck(o,p){send({t:'hit',by:p.own.i,i:o.i,k:p.k})},
- finished(r){send({t:'fin',i:r.i,time:round(r.fin,1000)});order()},
+ struck(o,p){play({t:'hit',by:p.own.i,i:o.i,k:p.k})},
+ finished(r){play({t:'fin',i:r.i,time:round(r.fin,1000)});order()},
  pump(){const n=performance.now();if(ws&&ws.readyState==1&&n-lastPing>(pings<12?220:2000)){lastPing=n;pings++;send({t:'p',c:n})}
-  if(!NET.racing||state=='count'||n-lastSend<SEND)return;lastSend=n;const k=[];for(const r of field)if(own(r)){const m=r===me,b=boosted(r)&&!r.stun;k.push([r.i,round(r.d),round(r.x),round(r.sp),round(r.vx,10),round(r.psi),round(r.hy),round(m?r.in:r.st,10),m&&dir?dir*(1+round(min(charge,3.3),10)):0,(b?1:0)|(r.candy>0?2:0)|(r.guard>0?4:0)|(r.stun>0?8:0)|(r.item?16:0)|(r.trick>0?32:0)|(m&&fall?64:0)|(r.slow>0?128:0)|(r.spin>0&&r.stun<=0?256:0)|(r.item=='Snake'?512:0)])}if(k.length)send({t:'s',w:round(rtt/2,1),k})},
+  if(!live()||state=='count'||n-lastSend<SEND)return;lastSend=n;const k=[];for(const r of field)if(own(r)){const m=r===me,b=boosted(r)&&!r.stun;k.push([r.i,round(r.d),round(r.x),round(r.sp),round(r.vx,10),round(r.psi),round(r.hy),round(m?r.in:r.st,10),m&&dir?dir*(1+round(min(charge,3.3),10)):0,(b?1:0)|(r.candy>0?2:0)|(r.guard>0?4:0)|(r.stun>0?8:0)|(r.item?16:0)|(r.trick>0?32:0)|(m&&fall?64:0)|(r.slow>0?128:0)|(r.spin>0&&r.stun<=0?256:0)|(r.item=='Snake'?512:0)])}if(k.length)send({t:'s',w:round(rtt/2,1),k})},
  results(){if(!NET.on){netUi(false);return}netUi(true)},
- again(){if(NET.host)send({t:'lobby'})},
+ again(){if(NET.lost){if(room&&room.phase=='race'&&amHost())send({t:'lobby'});lobby()}else if(NET.host)send({t:'lobby'})},
  key(e,q){if(e.target.tagName=='INPUT'){if(q=='enter'){e.preventDefault();(e.target.id=='jcode'?join:save)()}if(q=='escape')e.target.blur();return true}
   if(state=='online'||state=='room'){if(q=='escape')state=='online'?cover():quit();return true}return false},
  tags(){const V=eyeV.V;for(const r of field)if(r.tag){const p=wpos(r,r.hy+4.9),w=V[3]*p[0]+V[7]*p[1]+V[11]*p[2]+V[15],g=wrap(r.d-me.d+L/2)-L/2,on=w>4&&abs(g)<150&&state!='done';if(on){const x=(V[0]*p[0]+V[4]*p[1]+V[8]*p[2]+V[12])/w,y=(V[1]*p[0]+V[5]*p[1]+V[9]*p[2]+V[13])/w,k=clamp(1.15-w/170,.55,1);r.tag.style.transform=`translate(${(x*.5+.5)*innerWidth}px,${(.5-y*.5)*innerHeight}px) translate(-50%,-100%) scale(${k.toFixed(2)})`}r.tag.hidden=!on}}};
 // finishing order is by time, so every screen agrees
 const order=()=>{done.sort((a,b)=>a.fin-b.fin);if(state=='done')results()};
-function netUi(on){const h=!on||NET.host;$('rematch').hidden=!h;$('rematch').textContent=on?'BACK TO ROOM':'RACE AGAIN';$('change2').hidden=$('maps2').hidden=$('home2').hidden=on;$('netleave').hidden=!on;$('netwait').hidden=!on||NET.host;if(!cup)$('change1').hidden=$('maps1').hidden=$('home1').hidden=on;$('leave1').hidden=!on}
-function connect(then){error('');if(ws&&ws.readyState==1){then();return}if(ws)ws.onclose=null;busy(true);best=1e9;pings=0;const w=ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws'),late=setTimeout(()=>{if(w.readyState!=1)error('Waking the server up. This can take a minute…',true)},3500);
- w.onopen=()=>{clearTimeout(late);error('');send({t:'p',c:performance.now()});lastPing=performance.now();then()};
+function netUi(on){const h=!on||NET.host||NET.lost;$('rematch').hidden=!h;$('rematch').textContent=on?'BACK TO ROOM':'RACE AGAIN';$('change2').hidden=$('maps2').hidden=$('home2').hidden=on;$('netleave').hidden=!on;$('netwait').hidden=!on||NET.host||NET.lost;if(!cup)$('change1').hidden=$('maps1').hidden=$('home1').hidden=on;$('leave1').hidden=!on}
+function connect(then){error('');clearTimeout(again1);if(ws&&ws.readyState==1){then();return}if(ws)ws.onclose=null;busy(true);best=1e9;pings=0;const w=ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws'),late=setTimeout(()=>{if(w.readyState!=1)error('Waking the server up. This can take a minute…',true)},3500);
+ w.onopen=()=>{clearTimeout(late);hush1=0;error('');send({t:'p',c:performance.now()});lastPing=performance.now();then()};
  w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}hear(m)};
- w.onclose=()=>{clearTimeout(late);if(ws!==w)return;ws=null;busy(false);const was=room;room=null;
-  if(NET.racing){for(const r of field){r.pid=null;drop(r)}NET.host=true;say('Connection lost. Finishing with computer racers.',0,2.6);NET.lost=true}
-  else if(was){NET.on=false;screen('Connection lost. You can join again with the same code.',was.code)}else error('Could not connect. Check your internet and try again.')}}
-function hear(m){const n=performance.now();
+ w.onclose=()=>{clearTimeout(late);if(ws!==w)return;ws=null;busy(false);dropped()}}
+// the line went dead. Stay where you are and get back in with the same seat; only give up after a few minutes of trying
+function dropped(){if(!seat){error('Could not connect. Check your internet and try again.');return}
+  if(NET.racing&&!NET.lost){for(const r of field){r.pid=null;drop(r)}NET.host=true;say('Connection lost. Finishing with computer racers.',0,2.6);NET.lost=true}
+  draw2();if(++tries>45){const c=seat.code;if(!NET.racing){unseat();NET.on=false;room=null;screen('Could not get back into the room. You can try the same code again.',c)}return}
+  clearTimeout(again1);again1=setTimeout(back,[250,700,1500,3000][tries-1]||5000)}
+function back(){if(!seat||ws&&ws.readyState<2)return;if(navigator.onLine===false&&tries<40){tries++;again1=setTimeout(back,3000);return}const s=room?.set||seat.set;connect(()=>send({t:'resume',v:VERSION,code:seat.code,key:seat.key,name:save()||seat.name,racer:mine()?.racer??seat.racer,set:s,host:room?amHost():seat.host}))}
+// after a pause (phone locked, another app) the old line often looks open but is dead: ask it, and replace it if there's no answer
+function wake(){if(!seat||document.hidden)return;tries=min(tries,1);if(!ws||ws.readyState>1){clearTimeout(again1);back();return}const h=heardAt;send({t:'p',c:performance.now()});setTimeout(()=>{if(heardAt===h&&seat&&!document.hidden)cut()},2600)}
+function cut(){const w=ws;if(!w)return;w.onclose=w.onmessage=null;try{w.close()}catch{}ws=null;busy(false);dropped()}
+const keep=()=>{const p=mine();seat={code:room.code,key:room.key,name:p?.name,racer:p?.racer,set:room.set,host:amHost(),at:Date.now()};try{sessionStorage.setItem('pd-seat',JSON.stringify(seat))}catch{}},unseat=()=>{seat=null;tries=0;clearTimeout(again1);try{sessionStorage.removeItem('pd-seat')}catch{}};
+function hear(m){const n=performance.now();heardAt=n;hush1=0;
  if(m.t=='p'){const d=n-m.c;if(d<best+4){best=min(best,d);offset=m.s+d/2-n}else best+=2;// a reply held up by a busy moment says nothing about the connection
   rtt+=(min(d,best*1.5+15)-rtt)*.3}
- else if(m.t=='err'){busy(false);error(m.m)}
- else if(m.t=='room'){const first=!room;room=m;NET.on=true;NET.host=m.host==m.you;busy(false);
-  if(NET.racing&&m.phase=='race')seats(m.pids);
+ else if(m.t=='err'){busy(false);if(seat){// could not take the seat back
+   if(m.old){let r=0;try{r=+sessionStorage.getItem('pd-rl')||0;sessionStorage.setItem('pd-rl',Date.now())}catch{r=Date.now()}if(Date.now()-r>60000){location.reload();return}}unseat();if(!NET.racing){NET.on=false;room=null;screen(m.m)}return}error(m.m)}
+ else if(m.t=='room'){const first=!room;room=m;NET.on=true;tries=0;keep();busy(false);if(NET.racing&&NET.lost){if(state=='done')netUi(true);return}// still finishing the race alone
+  NET.host=amHost();if(NET.racing&&m.phase=='race')seats(m.pids);if(m.phase=='lobby'&&!NET.racing)trackPick=m.set.map;
   MUSIC.get(m.set.map);if(m.phase=='lobby'&&(NET.racing||state!='room'))lobby();else if(first||state=='room')lobby();else if(state=='done')netUi(true);draw2()}
  else if(m.t=='start'){if(m.order.includes(mine()?.racer))start(m)}
- else if(m.t=='s'){if(NET.racing)for(const[a,i,d,x,sp,vx,psi,hy,st,dr,fl]of m.k){const r=racers[i];if(r&&!own(r))r.net={at:n-a-rtt/2,d,x,sp,vx,psi,hy,st,dr,fl}}}
- else if(m.t=='use'){const r=racers[m.i];if(NET.racing&&r&&!own(r)){r.x=m.x;r.item=m.k;use(r,{to:m.to});r.item=null}}
- else if(m.t=='emo'){const r=racers[m.i];if(NET.racing&&r&&!own(r)&&!hush&&field.includes(r))taunt(r,m.e,true)}
- else if(m.t=='hit'){const o=racers[m.i],by=racers[m.by];if(NET.racing&&o&&by){const i=shots.findIndex(p=>p.own===by&&p.k==m.k);if(i>=0)shots.splice(i,1);if(field.includes(o)&&!done.includes(o)){hit(o,m.k=='Rocket'?3:2,m.k=='Rocket'?'Rocket':SEEK,by)}}}
- else if(m.t=='fin'){const r=racers[m.i];if(NET.racing&&r&&!done.includes(r)){r.fin=m.time;done.push(r);order();if(r.pname&&state=='race'&&!fin)say(r.pname+' finished '+done.length+ORD[done.length],0,1.4)}}}
+ else if(m.t=='s'){if(live())for(const[a,i,d,x,sp,vx,psi,hy,st,dr,fl]of m.k){const r=racers[i];if(r&&!own(r))r.net={at:n-a-rtt/2,d,x,sp,vx,psi,hy,st,dr,fl}}}
+ else if(m.t=='use'){const r=racers[m.i];if(live()&&r&&!own(r)){r.x=m.x;r.item=m.k;use(r,{to:m.to});r.item=null}}
+ else if(m.t=='emo'){const r=racers[m.i];if(live()&&r&&!own(r)&&!hush&&field.includes(r))taunt(r,m.e,true)}
+ else if(m.t=='hit'){const o=racers[m.i],by=racers[m.by];if(live()&&o&&by){const i=shots.findIndex(p=>p.own===by&&p.k==m.k);if(i>=0)shots.splice(i,1);if(field.includes(o)&&!done.includes(o)){hit(o,m.k=='Rocket'?3:2,m.k=='Rocket'?'Rocket':SEEK,by)}}}
+ else if(m.t=='fin'){const r=racers[m.i];if(live()&&r&&!done.includes(r)){r.fin=m.time;done.push(r);order();if(r.pname&&state=='race'&&!fin)say(r.pname+' finished '+done.length+ORD[done.length],0,1.4)}}}
 const mine=()=>room?.players.find(p=>p.pid==room.you);
 function drop(r){if(r.tag){r.tag.remove();r.tag=null}r.pname=null;r.net=null;r.tx=r.x;r.rt=1;r.item=null}
 // who drives which kart; a player who leaves hands theirs to the computer
@@ -3792,8 +3806,8 @@ function start(m){const s=room.set;if(!saved)saved={level,classic,cls};go=m.go;N
  for(const r of racers){r.pid=room.pids?.[r.i]||null;r.net=null;r.nf=0;r.ch=0;r.tag=null;r.pname=r.pid?nameOf(r.pid):null}
  useCourse(s.map);miniMap();cv.hidden=false;begin1('race');cd=NET.toGo()/1e3+.9;netUi(true);
  for(const r of field)if(r.pid&&r!==me){r.tag=el('span','tag',r.pname);r.tag.style.setProperty('--c',r.css);r.tag.hidden=true;$('tags').append(r.tag)}}
-function stopRace(){NET.racing=false;$('tags').replaceChildren();for(const r of racers){r.pid=r.pname=r.net=r.tag=null}parts=[];$('pausebox').hidden=true;if(saved){level=saved.level;classic=saved.classic;setClass(saved.cls);saved=null}}
-function quit(){if(NET.racing)stopRace();send({t:'leave'});room=null;NET.on=NET.host=false;netUi(false);screen()}
+function stopRace(){NET.racing=NET.lost=false;NET.host=amHost();$('tags').replaceChildren();for(const r of racers){r.pid=r.pname=r.net=r.tag=null}parts=[];$('pausebox').hidden=true;if(saved){level=saved.level;classic=saved.classic;setClass(saved.cls);saved=null}}
+function quit(){if(NET.racing)stopRace();send({t:'leave'});unseat();room=null;NET.on=NET.host=false;netUi(false);screen()}
 // ----- screens -----
 const error=(x,soft)=>{$('nerr').textContent=x;$('nerr').dataset.soft=soft?1:''},busy=b=>{$('mk').disabled=$('jn').disabled=b||!ready;$('mk').dataset.busy=b?1:''};
 const save=()=>{const n=$('nick').value.trim().slice(0,12);store.set('pd-name',n);return n};
@@ -3802,11 +3816,11 @@ function create(){const name=save();connect(()=>send({t:'create',v:VERSION,name}
 function join(){const code=$('jcode').value.toUpperCase().replace(/[^A-Z]/g,'');$('jcode').value=code;if(code.length!=4){error('Type the 4-letter room code.');$('jcode').focus();return}const name=save();connect(()=>send({t:'join',v:VERSION,code,name}))}
 function lobby(){if(NET.racing)stopRace();state='room';letGo();cv.hidden=true;only('room');clearTimeout(say.t);say('')}
 const link=()=>location.origin+'/?room='+room.code;
-function draw2(){if(!room||state!='room')return;const s=room.set,me2=mine(),h=NET.host,wait=room.phase=='race';$('rcode').textContent=room.code;$('rcount').textContent=room.players.length+' of 12 players';
+function draw2(){if(!room||state!='room')return;const off=!ws||ws.readyState!=1||hush1>4,s=room.set,me2=mine(),h=NET.host&&!off,wait=room.phase=='race',here=room.players.filter(p=>!p.away).length;$('rwait').classList.toggle('off',off);$('rcode').textContent=room.code;$('rcount').textContent=room.players.length+' of 12 players';
  const by=new Map(room.players.map(p=>[p.racer,p]));[...$('rgrid').children].forEach((b,i)=>{const p=by.get(i),m=p&&p.pid==room.you;b.disabled=!!p&&!m;b.setAttribute('aria-pressed',!!m);b.classList.toggle('taken',!!p);b.querySelector('em').textContent=p?(m?'You':p.name):'';b.setAttribute('aria-label',racers[i].n+(p?', '+(m?'yours':'taken by '+p.name):''))});
- $('rlist').replaceChildren(...room.players.map(p=>{const li=el('li'),i=el('img'),n=el('b',0,p.name),r=el('span',0,racers[p.racer].n);i.src=ART[p.racer]||'';i.alt='';li.style.setProperty('--c',racers[p.racer].css);li.append(i,n,r);if(p.pid==room.host)li.append(el('u',0,'Host'));if(p.pid==room.you)li.classList.add('me');return li}));
+ $('rlist').replaceChildren(...room.players.map(p=>{const li=el('li'),i=el('img'),n=el('b',0,p.name),r=el('span',0,racers[p.racer].n);i.src=ART[p.racer]||'';i.alt='';li.style.setProperty('--c',racers[p.racer].css);li.append(i,n,r);if(p.pid==room.host)li.append(el('u',0,'Host'));if(p.away){li.classList.add('away');r.textContent='Reconnecting…'}if(p.pid==room.you)li.classList.add('me');return li}));
  for(const[k,v]of[['map',s.map],['cls',s.cls],['level',s.level],['classic',+s.classic],['bots',+s.bots]])[...$('s-'+k).children].forEach((b,i)=>{b.setAttribute('aria-pressed',+b.dataset.v==v);b.disabled=!h});
- $('rset').classList.toggle('view',!h);$('rgo').hidden=!h||wait;$('rgo').disabled=!s.bots&&room.players.length<2;$('rwait').textContent=wait?'A race is on. You’ll be in the next one.':h?(room.players.length<2?'Share the code, or start now with computer racers.':''):'Waiting for '+(nameOf(room.host)||'the host')+' to start.'}
+ $('rset').classList.toggle('view',!h);$('rgo').hidden=!h||wait;$('rgo').disabled=!s.bots&&here<2;$('rwait').textContent=off?'Connection dropped. Getting you back in…':wait?'A race is on. You’ll be in the next one.':h?(here<2?'Share the code, or start now with computer racers.':''):'Waiting for '+(nameOf(room.host)||'the host')+' to start.'}
 {const seg=(id,opts)=>{for(const[n,v,c]of opts){const b=el('button',c,n);b.dataset.v=v;b.onclick=()=>send({t:'set',[id]:id=='classic'||id=='bots'?!!v:v});$('s-'+id).append(b)}};
  seg('map',[['Aurora Coil',0],['Caldera Rush',1],['Top 8 Speedway',2],['Heartbreak Hollow',3],['Frostbite Pass',4],['Jaguar Falls',5],['Midnight Boulevard',6],['Saxophone Street',7],['Riot Ridge',8],['Frequency Overdrive',9],['Spooky Forest',10],['Haunted Mansion',11],['Haunted Carnival',12],['Cornfield Maze',13]]);seg('cls',CLASSES.map((c,i)=>[c.n,i]));seg('level',[['Easy',0],['Normal',1],['Hard',2]]);seg('classic',[['Prism',0],['Classic',1]]);seg('bots',[['On',1],['Off',0]]);
  racers.forEach((r,i)=>{const b=el('button','tile');b.style.setProperty('--hue',r.css);const im=el('img');im.src=ART[i]||'';im.alt='';b.append(im,el('span',0,r.n.toUpperCase()),el('em'));b.onclick=()=>send({t:'racer',i});$('rgrid').append(b)})}
@@ -3817,7 +3831,12 @@ $('netbtn').onclick=()=>screen();loading.then(()=>busy(false));
 // keep driving when the tab is in the background, as far as the browser allows
 setInterval(()=>{if(document.hidden&&NET.racing){const n=performance.now(),dt=clamp((n-last)/1e3,0,1.5);last=n;advance(dt)}if(document.hidden)NET.pump()},250);
 addEventListener('pagehide',()=>{if(ws)ws.close()});
-const asked=(new URLSearchParams(location.search).get('room')||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);if(asked){history.replaceState(null,'',location.pathname);loading.then(()=>{$('jcode').value=asked;screen('')})}}
+document.addEventListener('visibilitychange',wake);addEventListener('pageshow',wake);addEventListener('online',wake);
+// nothing at all heard for a while although the page is awake: the line is dead even if it doesn't say so
+setInterval(()=>{if(!seat||!ws||ws.readyState!=1||document.hidden)return;hush1++;if(hush1>9){hush1=0;cut()}},1000);
+const asked=(new URLSearchParams(location.search).get('room')||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);if(asked){history.replaceState(null,'',location.pathname);loading.then(()=>{$('jcode').value=asked;screen('')})}
+// the page itself was reloaded while you were in a room (phones do this when memory runs low): go straight back in
+else{let s=null;try{s=JSON.parse(sessionStorage.getItem('pd-seat'))}catch{}if(s&&s.code&&s.key&&Date.now()-s.at<9e5)loading.then(()=>{screen('',s.code);error('Getting you back into room '+s.code+'…',true);seat=s;back()});else unseat()}}
 
 </script>
 <script>

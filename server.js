@@ -4,7 +4,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const VERSION = 11;              // must match the game page
+const VERSION = 12;              // must match the game page
 const RACERS = 15, MAPS = 19;      // roster size and number of playable maps
 const SEATS = 12;                   // most real players in one room (there are 12 places on the start grid)
 const WATCHERS = 8;                 // people who can watch on top of that
@@ -261,7 +261,7 @@ function handle(c, m) {
       if (m.k === 'Rocket' || m.k === 'Seeker Rocket') r.shots.push({ by: m.i, k: m.k, at: Date.now() });
       all(r, { t: 'use', i: m.i, k: m.k, x: m.x, to: m.to }, c);
     } return;
-    case 'emo': if (r && owns(c, r, m.i) && int(m.e, 0, 6)) { // taunts, at most about one a second per kart
+    case 'emo': if (r && owns(c, r, m.i) && int(m.e, 0, 16)) { // taunts, at most about one a second per kart
       const now = Date.now(), last = r.emos || (r.emos = {}); if (now - (last[m.i] || 0) < 1500) return; last[m.i] = now;
       all(r, { t: 'emo', i: m.i, e: m.e }, c);
     } return;

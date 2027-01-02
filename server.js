@@ -4,7 +4,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const VERSION = 12;              // must match the game page
+const VERSION = 13;              // must match the game page
 const RACERS = 15, MAPS = 19;      // roster size and number of playable maps
 const SEATS = 12;                   // most real players in one room (there are 12 places on the start grid)
 const WATCHERS = 8;                 // people who can watch on top of that

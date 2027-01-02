@@ -165,7 +165,10 @@ function moveTo(r, to) {
 }
 const lineUp = r => connected(r).filter(p => p.racer !== -1);
 // everyone who is racing has picked and pressed Ready up. A brief dropout gets a few seconds to come back
-function maybeStart(r) { if (r.phase !== 'pick' || seated(r).some(p => !p.client && Date.now() - p.away < 10000)) return; const ps = lineUp(r); if (ps.length && ps.every(p => p.ready && p.racer >= 0) && (r.set.bots || ps.length > 1)) startRace(r); }
+const READY_SHOW = 3700;
+function maybeStart(r) { if (r.phase !== 'pick' || seated(r).some(p => !p.client && Date.now() - p.away < 10000)) return; const ps = lineUp(r); if (ps.length && ps.every(p => p.ready && p.racer >= 0) && (r.set.bots || ps.length > 1)) {
+  // the last one to press Ready up still gets to see their racer's whole move
+  const left = READY_SHOW - (Date.now() - Math.max(...ps.map(p => p.readyAt || 0))); if (left > 0) { clearTimeout(r.showT); r.showT = setTimeout(() => maybeStart(r), left + 20); return; } startRace(r); } }
 function startRace(r) {
   for (const p of lineUp(r)) if (p.racer < 0) p.racer = freeRacer(r); // the host started without waiting for them
   const ps = lineUp(r).filter(p => p.racer >= 0), used = new Set([...r.players.values()].map(p => p.racer)), order = ps.map(p => p.racer);
@@ -247,7 +250,7 @@ function handle(c, m) {
     }
     case 'ready': {
       if (!r || r.phase !== 'pick' || typeof m.on !== 'boolean') return; const p = r.players.get(c.pid); if (p.racer < 0 || p.ready === m.on) return;
-      p.ready = m.on; tell(r); return maybeStart(r);
+      p.ready = m.on; p.readyAt = Date.now(); tell(r); return maybeStart(r);
     }
     case 'start': if (host && r.phase === 'pick') startRace(r); return; // the host can go without waiting for someone who is away from their device
     case 'lobby': if (host && r.phase === 'race') { endRace(r); tell(r); } return;
